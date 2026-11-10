@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pkl
+*.npz
+*.npy
+.env
+.venv/
+venv/
+evidence.json
+ev_*.json
