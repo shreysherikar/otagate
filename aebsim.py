@@ -32,8 +32,12 @@ FUNC_DIMS = {  # ODD dimensions each changed function reads (from the impact gra
     "track_mgmt": [0, 1, 7, 6],
 }
 
+# controller constants: a_trig, a_brake, alpha, lat_th, gate_lo(m/s), gate_hi(m/s), mu_k, offset, hold(s), delay steps, jerk
+DEFAULT_CP = np.array([4.0, 9.0, 0.35, 1.5, 10.0 / 3.6, 60.0 / 3.6, 0.5, 1.0, 0.3, 7.0, 40.0])
+CP_FUNC = ["ttc_trigger", "brake_actuation", "sensor_filter", "lateral_gate", "speed_gate", "speed_gate", "ttc_trigger", "ttc_trigger", "track_mgmt", "brake_actuation", "brake_actuation"]
+
 @njit(cache=True)
-def sim(x, mut, seed):
+def sim_cp(x, mut, seed, cp):
     """mut: 0 golden, 1..12 mutant, -1 AEB disabled (coasting). Returns min_gap, collided, impact_speed, peak_decel."""
     np.random.seed(seed)
     dt = 0.02
@@ -42,8 +46,9 @@ def sim(x, mut, seed):
     overlap = abs(lat) < 1.8
     ve = v0
     # controller constants (golden)
-    a_trig = 4.0; a_brake = 9.0; alpha = 0.35; lat_th = 1.5
-    gate_lo = 10.0 / 3.6; gate_hi = 60.0 / 3.6
+    a_trig = cp[0]; a_brake = cp[1]; alpha = cp[2]; lat_th = cp[3]
+    gate_lo = cp[4]; gate_hi = cp[5]; mu_k = cp[6]; offs = cp[7]; hold_max = cp[8]; nd = int(cp[9]); jerk = cp[10]
+    m_trig = 1e3; m_gate = 1e3; m_lat = abs(lat - lat_th)
     if mut == 1: a_trig = 6.5
     if mut == 3: gate_hi = 50.0 / 3.6
     if mut == 4: gate_lo = 10.0
@@ -54,7 +59,6 @@ def sim(x, mut, seed):
     gap_est = gap; vc_f = v0 - vl
     hold = 0; track = True
     brake_on = False
-    nd = 7
     buf = np.zeros(nd)
     decel = 0.0; peak = 0.0
     min_gap = 1e3 if not overlap else gap
@@ -75,7 +79,7 @@ def sim(x, mut, seed):
                 hold = 0; track = True
         else:
             gap_est -= vc_f * dt
-        if hold * 2 * dt > 0.3: track = False
+        if hold * 2 * dt > hold_max: track = False
         # decision
         cmd = 0.0
         if mut != -1:
@@ -83,10 +87,14 @@ def sim(x, mut, seed):
             gate = (ve >= gate_lo) and (ve <= gate_hi)
             if vc_f > 0.5:
                 base = ve if mut == 2 else vc_f
-                a_req = base * base / (2.0 * max(gap_est - 1.0, 0.5))
+                a_req = base * base / (2.0 * max(gap_est - offs, 0.5))
             else:
                 a_req = 0.0
-            trig = min(a_trig, 0.5 * mu * 9.81)
+            trig = min(a_trig, mu_k * mu * 9.81)
+            if (not brake_on) and gate and inpath and track and vc_f > 0.5:
+                m_trig = min(m_trig, abs(a_req - trig) / trig)
+            if not brake_on:
+                m_gate = min(m_gate, abs(ve - gate_lo), abs(ve - gate_hi))
             if mut == 11 and mu < 0.5 and ve > 45.0 / 3.6 and vc_f > 10.0:
                 trig = max(trig, 3.0)
             if gate and inpath and track and a_req > trig:
@@ -100,7 +108,7 @@ def sim(x, mut, seed):
         out = buf[0]
         for j in range(nd - 1): buf[j] = buf[j + 1]
         buf[nd - 1] = cmd
-        step = 40.0 * dt
+        step = jerk * dt
         decel += min(max(out - decel, -step), step)
         decel = min(decel, mu * 9.81)
         peak = max(peak, decel)
@@ -117,29 +125,48 @@ def sim(x, mut, seed):
         else:
             if gap < -10.0: break
         if ve <= 0.0 and vl <= 0.0 and t > 2.0: break
-    return min_gap, collided, impact, peak
+    return min_gap, collided, impact, peak, m_trig, m_gate, m_lat
+
+@njit(cache=True)
+def sim(x, mut, seed):
+    r = sim_cp(x, mut, seed, DEFAULT_CP)
+    return r[0], r[1], r[2], r[3]
+
+@njit(cache=True)
+def _judge(x, g, c, n):
+    overlap = abs(x[5]) < 1.8
+    viol1 = 0; rg = 30.0; rc = 30.0
+    if overlap:
+        rg = g[0] if g[1] == 0 else -g[2]
+        rc = c[0] if c[1] == 0 else -c[2]
+        if c[1] == 1 and (g[1] == 0 or c[2] > g[2] + 1.0): viol1 = 1
+    safe_coast = (n[1] == 0) and (n[0] > 5.0 or not overlap)
+    fa_c = c[3] if safe_coast else 0.0
+    fa_g = g[3] if safe_coast else 0.0
+    viol2 = 1 if (fa_c > 2.0 and fa_g <= 2.0) else 0
+    div = 1 if (abs(c[3] - g[3]) > 1e-6 or abs(c[0] - g[0]) > 1e-6) else 0
+    return (1 if (viol1 or viol2) else 0), rc, rg, fa_c, fa_g, div
 
 @njit(cache=True)
 def evaluate2(x, mut, seed):
-    """Same oracle, but also returns components for the search objective:
-    viol, rc, rg (collision robustness: min gap, or -impact), fa_c, fa_g, diverged."""
-    g_gap, g_col, g_imp, g_peak = sim(x, 0, seed)
-    c_gap, c_col, c_imp, c_peak = sim(x, mut, seed)
-    n_gap, n_col, n_imp, n_peak = sim(x, -1, seed)
-    overlap = abs(x[5]) < 1.8
-    viol1 = 0
-    rg = 30.0; rc = 30.0
-    if overlap:
-        rg = g_gap if g_col == 0 else -g_imp
-        rc = c_gap if c_col == 0 else -c_imp
-        if c_col == 1 and (g_col == 0 or c_imp > g_imp + 1.0): viol1 = 1
-    safe_coast = (n_col == 0) and (n_gap > 5.0 or not overlap)
-    fa_c = c_peak if safe_coast else 0.0
-    fa_g = g_peak if safe_coast else 0.0
-    viol2 = 1 if (fa_c > 2.0 and fa_g <= 2.0) else 0
-    div = 1 if (abs(c_peak - g_peak) > 1e-6 or abs(c_gap - g_gap) > 1e-6) else 0
-    return (1 if (viol1 or viol2) else 0), rc, rg, fa_c, fa_g, div
+    """Differential oracle with a hand-seeded candidate (mut 1..12) vs the baseline, plus a no-AEB coasting run."""
+    g = sim_cp(x, 0, seed, DEFAULT_CP); c = sim_cp(x, mut, seed, DEFAULT_CP); n = sim_cp(x, -1, seed, DEFAULT_CP)
+    return _judge(x, g, c, n)
 
+@njit(cache=True)
+def evaluate_cp(x, cp, seed):
+    """Same oracle for a candidate whose controller constants differ (automatically generated mutants)."""
+    g = sim_cp(x, 0, seed, DEFAULT_CP); c = sim_cp(x, 0, seed, cp); n = sim_cp(x, -1, seed, DEFAULT_CP)
+    return _judge(x, g, c, n)
+
+@njit(cache=True)
+def baseline_margins(x, seed):
+    """How close the baseline came to flipping each decision on this scenario (smaller = more fragile)."""
+    g = sim_cp(x, 0, seed, DEFAULT_CP)
+    rg = g[0] if g[1] == 0 else -g[2]
+    if abs(x[5]) >= 1.8: rg = 30.0
+    stress = 1.0 - (x[6] / 0.4 + x[7] / 0.3) / 2.0
+    return rg, g[4], g[5], g[6], stress
 
 @njit(cache=True)
 def sim_trace(x, mut, seed):
@@ -231,3 +258,12 @@ def sim_trace(x, mut, seed):
     return TV[:n], TG[:n], TD[:n], TL[:n]
 
 
+
+@njit(cache=True)
+def reached(x, seed, kind):
+    """Did the baseline run exercise the code path the diff touched? kind: 0 trigger evaluated, 1 brake engaged, 2 dropouts occur, 3 always."""
+    g = sim_cp(x, 0, seed, DEFAULT_CP)
+    if kind == 0: return g[4] < 999.0
+    if kind == 1: return g[3] > 0.0
+    if kind == 2: return x[7] > 0.02
+    return True

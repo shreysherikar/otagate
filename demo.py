@@ -1,67 +1,65 @@
 """Runnable demo: gate one candidate AEB release against the baseline.
 
-    python demo.py --release 11 --budget 50          # a release with a rare-branch regression
-    python demo.py --release 0                       # an unchanged release (should pass)
-    python build_corpus.py                           # run once first: builds corpus.npz
+    python build_corpus.py                           # once: builds corpus.npz
+    python demo.py --release 0                       # unchanged release           -> GO
+    python demo.py --release 11                      # rare-branch regression      -> NO-GO + evidence.json
+    python demo.py --release 11 --full               # keep going to the end of the budget and report coverage
 
-Pipeline: diff -> impact graph -> risk score -> tier & budget -> boundary-first scenario selection
-          -> candidate-vs-baseline runs -> differential oracle -> GO / NO-GO + evidence."""
-import argparse, json, os, numpy as np
+Pipeline: diff -> impact graph -> risk score -> tier & budget -> scenario selection (baseline near-misses that reach the changed
+code, plus fresh samples) -> candidate-vs-baseline runs -> differential oracle -> GO / NO-GO + evidence + coverage."""
+import argparse, json, numpy as np
 from aebsim import *
+from selection import *
+from stream import GRAPH, CRIT, score as risk_score, budget as tier_budget
 
-CRIT = {"REQ-AEB-01 collision mitigation": 5, "REQ-AEB-02 no false activation": 4}   # team assumption; replace with HARA output
-IMPACT = {  # changed function -> {requirement: graph distance}
-    "ttc_trigger":     {"REQ-AEB-01 collision mitigation": 1, "REQ-AEB-02 no false activation": 1},
-    "speed_gate":      {"REQ-AEB-01 collision mitigation": 1, "REQ-AEB-02 no false activation": 2},
-    "brake_actuation": {"REQ-AEB-01 collision mitigation": 1},
-    "sensor_filter":   {"REQ-AEB-01 collision mitigation": 2, "REQ-AEB-02 no false activation": 2},
-    "lateral_gate":    {"REQ-AEB-02 no false activation": 1, "REQ-AEB-01 collision mitigation": 2},
-    "track_mgmt":      {"REQ-AEB-02 no false activation": 1, "REQ-AEB-01 collision mitigation": 2},
-}
-TIERS = [(3.0, "Tier 0 (minutes)", 20), (7.0, "Tier 1 (hours)", 100), (1e9, "Tier 2 (days)", 500)]
+TIER_NAME = {20: "Tier 0 (minutes)", 100: "Tier 1 (hours)", 500: "Tier 2 (hours to days)"}
+def cell_id(x):
+    b = lambda v, lo, hi, n: min(int((v - lo) / (hi - lo) * n), n - 1)
+    return (b(x[0], 15, 60, 4), b(x[1], 15, 80, 4), b(x[2], 0, 1.1, 4), b(x[4], 0.4, 1.0, 3), b(x[5], 0, 3.2, 3))
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", type=int, default=11, help="0 = unchanged; 1..12 = seeded regression id")
-    ap.add_argument("--budget", type=int, default=None, help="override scenario-run budget")
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--out", default="evidence.json")
-    a = ap.parse_args()
-    rng = np.random.default_rng(a.seed)
-    if a.release == 0:
-        label, func = "no functional change (refactor / HMI text)", None
-        score, tier, budget = 0.0, "Tier 0 (minutes)", 20
+    ap.add_argument("--budget", type=int, default=None); ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--full", action="store_true", help="do not stop at the first counterexample"); ap.add_argument("--out", default="evidence.json")
+    a = ap.parse_args(); rng = np.random.default_rng(a.seed)
+    if a.release == 0: label, func, score, budget = "no functional change (refactor / HMI text)", None, 0.0, 20
     else:
-        label, func = MUTANTS[a.release]
-        score = sum(CRIT[r] / d for r, d in IMPACT[func].items())
-        tier, budget = next((n, b) for lim, n, b in TIERS if score < lim)
+        label, func = MUTANTS[a.release]; score = risk_score(func); budget = tier_budget(func)
     budget = a.budget or budget
-    print(f"OTA diff        : {label}")
-    print(f"changed function: {func}")
-    if func: print("impact graph    : " + "; ".join(f"{r} (distance {d})" for r, d in IMPACT[func].items()))
-    print(f"risk score      : {score:.1f}  ->  {tier}, budget {budget} scenario runs")
-    D = np.load("corpus.npz"); CX, CS, CRG = D["X"], D["S"], D["rg"]
-    pool = list(rng.permutation(np.where(((CRG >= 0) & (CRG < 1.5)) | ((CRG < 0) & (CRG > -2.0)))[0]))
-    fails = []; n_run = 0; diverged = 0
+    print(f"OTA diff        : {label}\nchanged function: {func}")
+    if func: print("impact graph    : " + "; ".join(f"{r} (distance {d})" for r, d in GRAPH[func].items()))
+    print(f"risk score      : {score:.1f}  ->  {TIER_NAME[tier_budget(func) if func else 20]}, budget {budget} scenario runs")
+    D = dict(np.load("corpus.npz")); CX, CS = D["X"], D["S"]
+    kind = REACH_KIND[func] if func else 3
+    pool = [j for j in rng.permutation(collision_boundary(D)) if reached(CX[j], int(CS[j]), kind)]
+    fpool = list(rng.permutation(false_activation_pool(D)))
+    fails, cells, n_run, div, n_req1, n_req2, near = [], set(), 0, 0, 0, 0, 0
     for k in range(budget):
-        if k % 10 in (3, 6, 9) or not pool:
-            x = LO + (HI - LO) * rng.random(8); s = int(a.seed * 99991 + k); src = "fresh ODD sample"
+        sl = slot(k)
+        if sl == "fa" and fpool: jj = fpool.pop(); x, s = CX[jj], int(CS[jj]); src = "false-activation probe"
+        elif sl == "nm" and pool: jj = pool.pop(); x, s = CX[jj], int(CS[jj]); src = "baseline near-miss replay"; near += 1
         else:
-            j = pool.pop(); x, s = CX[j], int(CS[j]); src = "corpus boundary replay"
-        viol, rc, rg, fac, fag, div = evaluate2(x, a.release, s)
-        n_run += 1; diverged += div
+            while True:
+                x = LO + (HI - LO) * rng.random(8); s = int(a.seed * 99991 + k)
+                if reached(x, s, kind): break
+            src = "fresh sample (reaches changed code)"
+        viol, rc, rg, fac, fag, d = evaluate2(x, a.release, s)
+        n_run += 1; div += d; cells.add(cell_id(x))
+        n_req1 += abs(x[5]) < 1.8                                   # REQ-AEB-01 applicable: a collision is physically possible
+        _c = sim(x, -1, s); n_req2 += int(_c[1] == 0 and (_c[0] > 5.0 or abs(x[5]) >= 1.8))   # REQ-AEB-02 applicable: coasting stays clear
         if viol:
             fails.append(dict(run=n_run, source=src, seed=s, scenario=dict(zip(NAMES, [round(float(v), 3) for v in x]))))
-            break   # first counterexample is enough for a NO-GO; remove to collect more
+            if not a.full: break
     verdict = "NO-GO" if fails else "GO"
-    print(f"runs executed   : {n_run}   (behaviour differed from baseline in {diverged})")
-    print(f"verdict         : {verdict}")
+    cov = dict(runs=n_run, near_miss_replays=near, behaviour_differed_from_baseline=int(div), req01_checked=int(n_req1), req02_checked=int(n_req2),
+               operating_domain_cells=f"{len(cells)} of 576")
+    print(f"runs executed   : {n_run}\nverdict         : {verdict}")
+    print("coverage        : " + ", ".join(f"{k}={v}" for k, v in cov.items()))
+    print("                  (MC/DC is not measured in this prototype)")
     if fails:
-        print("counterexample  : run #%d from %s" % (fails[0]["run"], fails[0]["source"]))
-        print("                  " + ", ".join(f"{k}={v}" for k, v in fails[0]["scenario"].items()))
-    else:
-        print("note            : GO means 'no regression found within this budget', not proof of absence.")
-    json.dump(dict(release=a.release, diff=label, function=func, risk_score=score, tier=tier, budget=budget,
-                   runs=n_run, verdict=verdict, counterexamples=fails), open(a.out, "w"), indent=2)
-    print(f"evidence written: {a.out}")
+        print(f"counterexample  : run #{fails[0]['run']} from {fails[0]['source']}\n                  " + ", ".join(f"{k}={v}" for k, v in fails[0]["scenario"].items()))
+    else: print("note            : GO means 'no regression found within this budget', not proof of absence.")
+    json.dump(dict(release=a.release, diff=label, function=func, risk_score=score, budget=budget, verdict=verdict, coverage=cov, counterexamples=fails),
+              open(a.out, "w"), indent=2); print(f"evidence written: {a.out}")
 if __name__ == "__main__": main()
