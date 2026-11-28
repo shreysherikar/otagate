@@ -1,0 +1,24 @@
+{
+  "files": {
+    "automut_screen.json": "f4f4efe91d9891913f52e9d5a7998e151ebab39e79ba41d7bc48c69d088acfd0",
+    "corpus.npz": "c3c6d48720d1c8536a50aa0c26777f9fea2de945dbb3287028c08bbb7c239860",
+    "ev_0.json": "6f9f86c9a62099cc10b4f3df62a8cf715c52d8e2c8cdbca9346ac86b40f5c2cf",
+    "ev_11.json": "d2afd1774a4f8e282e01d7ff32ba495c3b35708911bcd0558da4131208688128",
+    "judgement_fingerprint.npz": "d3885da8d721a15cfe6e7b35d63ed05ed7fd31022e2e7e0a5952ee53ad90aeea",
+    "results.json": "89041473283c00a2dbe83c313b47cab1a687b982d3df0a90358978cbd0b5404e",
+    "risk_table.json": "a3d0ea17076e08b90acbc143200408236d1b46fe6467421e7b2749207d060332",
+    "sim_fingerprint.npz": "8f057df53fcca52d7479ee8b834767c53d9a861db4dce84f27f8a677c8696270",
+    "summary.csv": "bf4bd2aedf175d1ca1fa4c97a841b3c20aa78537641006b1b617bc0d5e33581c"
+  },
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+    "python_version": "3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]",
+    "numpy_version": "2.5.5",
+    "numba_version": "0.68.1",
+    "scipy_version": "1.18.1",
+    "pandas_version": "3.1.1",
+    "sklearn_version": "1.9.1"
+  }
+}

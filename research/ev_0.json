@@ -1,0 +1,17 @@
+{
+  "release": 0,
+  "diff": "no functional change (refactor / HMI text)",
+  "function": null,
+  "risk_score": 0.0,
+  "budget": 20,
+  "verdict": "GO",
+  "coverage": {
+    "runs": 20,
+    "near_miss_replays": 14,
+    "behaviour_differed_from_baseline": 0,
+    "req01_checked": 19,
+    "req02_checked": 5,
+    "operating_domain_cells": "17 of 576"
+  },
+  "counterexamples": []
+}

@@ -1,0 +1,33 @@
+{
+  "release": 11,
+  "diff": "Low-grip, high-speed trigger floor (rare branch)",
+  "function": "ttc_trigger",
+  "risk_score": 9.0,
+  "budget": 500,
+  "verdict": "NO-GO",
+  "coverage": {
+    "runs": 39,
+    "near_miss_replays": 28,
+    "behaviour_differed_from_baseline": 1,
+    "req01_checked": 39,
+    "req02_checked": 8,
+    "operating_domain_cells": "32 of 576"
+  },
+  "counterexamples": [
+    {
+      "run": 39,
+      "source": "baseline near-miss replay",
+      "seed": 5003997,
+      "scenario": {
+        "v0": 56.571,
+        "gap0": 24.312,
+        "vl_frac": 0.337,
+        "a_lead": 3.088,
+        "mu": 0.415,
+        "lat": 0.673,
+        "sigma": 0.21,
+        "p_drop": 0.208
+      }
+    }
+  ]
+}
