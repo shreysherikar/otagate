@@ -6,7 +6,7 @@ config/blocks.yaml.
 """
 
 # block: ttc_trigger
-A_TRIG = 4.0
+A_TRIG = 8
 MU_K = 0.5
 OFFSET = 1.0
 
