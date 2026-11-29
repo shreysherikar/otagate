@@ -8,7 +8,7 @@ config/blocks.yaml.
 # block: ttc_trigger
 A_TRIG = 4.0
 MU_K = 0.5
-OFFSET = 1.0
+OFFSET = 5
 
 # block: brake_actuation
 A_BRAKE = 9.0
