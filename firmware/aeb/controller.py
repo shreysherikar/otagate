@@ -19,7 +19,7 @@ JERK = 40.0
 ALPHA = 0.35
 
 # block: lateral_gate
-LAT_TH = 1.5
+LAT_TH = 2.1
 
 # block: speed_gate
 GATE_LO = 10.0 / 3.6
