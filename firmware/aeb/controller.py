@@ -12,7 +12,7 @@ OFFSET = 1.0
 
 # block: brake_actuation
 A_BRAKE = 9.0
-DELAY_STEPS = 7
+DELAY_STEPS = 21
 JERK = 40.0
 
 # block: sensor_filter
