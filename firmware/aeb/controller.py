@@ -16,7 +16,7 @@ DELAY_STEPS = 7
 JERK = 40.0
 
 # block: sensor_filter
-ALPHA = 0.35
+ALPHA = 0.04
 
 # block: lateral_gate
 LAT_TH = 1.5
