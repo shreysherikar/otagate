@@ -22,7 +22,7 @@ ALPHA = 0.35
 LAT_TH = 1.5
 
 # block: speed_gate
-GATE_LO = 10.0 / 3.6
+GATE_LO = 5.555555555555555
 GATE_HI = 60.0 / 3.6
 
 # block: track_mgmt
