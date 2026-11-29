@@ -71,7 +71,7 @@ def speed_gate(ve):
 
 # block: lateral_gate
 def in_path(lat):
-    return abs(lat) < LAT_TH
+    return abs(lat) < 2.6
 
 
 # block: brake_actuation
