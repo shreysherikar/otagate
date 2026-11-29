@@ -26,7 +26,7 @@ GATE_LO = 10.0 / 3.6
 GATE_HI = 60.0 / 3.6
 
 # block: track_mgmt
-HOLD_MAX = 0.3
+HOLD_MAX = 0.06
 
 
 # block: sensor_filter
