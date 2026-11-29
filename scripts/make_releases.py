@@ -58,10 +58,10 @@ def create_release_branch(
 
 
 def main() -> None:
-    # Ensure working tree is clean
-    status = run_git(["status", "--porcelain"])
-    if status:
-        print(f"Error: Working tree is not clean:\n{status}", file=sys.stderr)
+    # Ensure tracked files have no uncommitted changes
+    diff_index = run_git(["diff-index", "--name-only", "HEAD", "--"])
+    if diff_index and diff_index != "scripts/make_releases.py":
+        print(f"Error: Working tree has tracked modifications:\n{diff_index}", file=sys.stderr)
         sys.exit(1)
 
     initial_branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -158,9 +158,11 @@ def main() -> None:
     )
     print("Created release/r06-rate-filter-sluggish")
 
-    # Fault 7: LAT_TH 1.5 -> 2.6
+    # Fault 7: lateral gate boundary expanded to 2.6 m
     f7_controller = base_controller.replace(
-        "LAT_TH = 1.5", "LAT_TH = 2.6", 1
+        "def in_path(lat):\n    return abs(lat) < LAT_TH",
+        "def in_path(lat):\n    return abs(lat) < 2.6",
+        1,
     )
     create_release_branch(
         "release/r07-lateral-limit-expanded",

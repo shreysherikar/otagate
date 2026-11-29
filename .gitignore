@@ -34,6 +34,7 @@ env/
 *.swo
 
 # Project specific caches and outputs
+.otagate_cache/
 df.pkl
 *.log
 evidence.json
