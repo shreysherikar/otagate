@@ -49,7 +49,7 @@ def track_valid(hold_steps, dt):
 
 # block: ttc_trigger
 def closing_basis(ve, vc_f):
-    return vc_f
+    return ve
 
 
 def required_decel(basis, gap_est):
