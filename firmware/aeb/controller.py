@@ -61,6 +61,8 @@ def base_trigger(mu):
 
 
 def adjust_trigger(trig, mu, ve, vc_f):
+    if mu < 0.5 and ve > 45.0 / 3.6 and vc_f > 10.0:
+        return max(trig, 3.0)
     return trig
 
 
