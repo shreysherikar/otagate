@@ -1,0 +1,28 @@
+# Risk Score to Test Tier Configuration
+#
+# Score thresholds:
+#   - Score < 3.0: Tier 0 (low / no risk, smoke check budget)
+#   - 3.0 <= Score < 7.0: Tier 1 (moderate risk, standard scenario budget)
+#   - Score >= 7.0: Tier 2 (high risk, full safety verification budget)
+
+tiers:
+  0:
+    name: "Tier 0"
+    budget: 20
+    min_score: 0.0
+    max_score: 3.0
+    description: "Low / non-functional risk: smoke budget"
+  1:
+    name: "Tier 1"
+    budget: 100
+    min_score: 3.0
+    max_score: 7.0
+    description: "Moderate risk: standard exploration budget"
+  2:
+    name: "Tier 2"
+    budget: 500
+    min_score: 7.0
+    max_score: null
+    description: "High risk: intensive near-miss and edge-case verification budget"
+
+unmapped_tier: 2

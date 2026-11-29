@@ -1,0 +1,65 @@
+# Safety Impact Graph Definition
+#
+# Nodes:
+#   - block: Architectural controller blocks
+#   - signal: Internal signals / states
+#   - requirement: Top-level safety requirements
+#   - hazard: System-level vehicle operational hazards
+#
+# Edges:
+#   Directed relationships representing functional influence flow from blocks
+#   towards top-level safety requirements and hazards.
+
+requirements:
+  R1:
+    name: "REQ-AEB-01"
+    description: "Collision mitigation: AEB shall initiate braking when collision is imminent and overlap exists"
+    criticality: 5
+    hazard: "H1"
+  R2:
+    name: "REQ-AEB-02"
+    description: "No false activation: AEB shall not engage braking when coasting is safe"
+    criticality: 4
+    hazard: "H2"
+
+hazards:
+  H1:
+    name: "Late or omitted braking"
+    severity: "High"
+  H2:
+    name: "Unintended hard braking"
+    severity: "High"
+
+edges:
+  - from: "ttc_trigger"
+    to: "R1"
+  - from: "ttc_trigger"
+    to: "R2"
+  - from: "speed_gate"
+    to: "R1"
+  - from: "speed_gate"
+    to: "aeb_active"
+  - from: "lateral_gate"
+    to: "R2"
+  - from: "lateral_gate"
+    to: "aeb_active"
+  - from: "track_mgmt"
+    to: "R2"
+  - from: "track_mgmt"
+    to: "aeb_active"
+  - from: "brake_actuation"
+    to: "R1"
+  - from: "sensor_filter"
+    to: "closing_speed"
+  - from: "closing_speed"
+    to: "R1"
+  - from: "closing_speed"
+    to: "R2"
+  - from: "aeb_active"
+    to: "R1"
+  - from: "aeb_active"
+    to: "R2"
+  - from: "R1"
+    to: "H1"
+  - from: "R2"
+    to: "H2"

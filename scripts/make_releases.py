@@ -72,7 +72,13 @@ def main() -> None:
     print("Tagged main as 'baseline'")
 
     # Read base controller source from main
-    base_controller = run_git(["show", "main:firmware/aeb/controller.py"])
+    base_controller = subprocess.run(
+        ["git", "show", "main:firmware/aeb/controller.py"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
     # 2. Release r00-refactor (no functional change)
     r00_controller = base_controller + "\n# Routine maintenance comments: baseline logic unchanged\n"
