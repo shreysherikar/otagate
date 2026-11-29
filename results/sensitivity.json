@@ -1,0 +1,365 @@
+{
+  "sizes": [
+    300,
+    600,
+    1000,
+    1500,
+    6000
+  ],
+  "n_corpora": 5,
+  "n_seeds_per_fault": 10,
+  "summary": {
+    "300": {
+      "50": {
+        "all_faults_mean": 0.81,
+        "all_faults_min": 0.75,
+        "all_faults_max": 0.8447,
+        "rare_faults_mean": 0.4691,
+        "rare_faults_min": 0.3091,
+        "rare_faults_max": 0.5909
+      },
+      "100": {
+        "all_faults_mean": 0.8674,
+        "all_faults_min": 0.8395,
+        "all_faults_max": 0.8842,
+        "rare_faults_mean": 0.5945,
+        "rare_faults_min": 0.5182,
+        "rare_faults_max": 0.6727
+      }
+    },
+    "600": {
+      "50": {
+        "all_faults_mean": 0.8905,
+        "all_faults_min": 0.8421,
+        "all_faults_max": 0.9263,
+        "rare_faults_mean": 0.6764,
+        "rare_faults_min": 0.5182,
+        "rare_faults_max": 0.8182
+      },
+      "100": {
+        "all_faults_mean": 0.9316,
+        "all_faults_min": 0.9,
+        "all_faults_max": 0.9632,
+        "rare_faults_mean": 0.7782,
+        "rare_faults_min": 0.6636,
+        "rare_faults_max": 0.9182
+      }
+    },
+    "1000": {
+      "50": {
+        "all_faults_mean": 0.921,
+        "all_faults_min": 0.8789,
+        "all_faults_max": 0.9526,
+        "rare_faults_mean": 0.8164,
+        "rare_faults_min": 0.6636,
+        "rare_faults_max": 0.9091
+      },
+      "100": {
+        "all_faults_mean": 0.9653,
+        "all_faults_min": 0.9342,
+        "all_faults_max": 0.9842,
+        "rare_faults_mean": 0.8855,
+        "rare_faults_min": 0.7727,
+        "rare_faults_max": 0.9455
+      }
+    },
+    "1500": {
+      "50": {
+        "all_faults_mean": 0.9395,
+        "all_faults_min": 0.9211,
+        "all_faults_max": 0.9579,
+        "rare_faults_mean": 0.8945,
+        "rare_faults_min": 0.8273,
+        "rare_faults_max": 0.9727
+      },
+      "100": {
+        "all_faults_mean": 0.991,
+        "all_faults_min": 0.9763,
+        "all_faults_max": 1.0,
+        "rare_faults_mean": 0.9727,
+        "rare_faults_min": 0.9182,
+        "rare_faults_max": 1.0
+      }
+    },
+    "6000": {
+      "50": {
+        "all_faults_mean": 0.9395,
+        "all_faults_min": 0.9263,
+        "all_faults_max": 0.95,
+        "rare_faults_mean": 0.8946,
+        "rare_faults_min": 0.8364,
+        "rare_faults_max": 0.9455
+      },
+      "100": {
+        "all_faults_mean": 0.9763,
+        "all_faults_min": 0.9579,
+        "all_faults_max": 0.9868,
+        "rare_faults_mean": 0.9563,
+        "rare_faults_min": 0.9,
+        "rare_faults_max": 0.9818
+      }
+    }
+  },
+  "details": {
+    "300": {
+      "corpus_0": {
+        "50": {
+          "all_faults": 0.8158,
+          "rare_faults": 0.4455
+        },
+        "100": {
+          "all_faults": 0.8605,
+          "rare_faults": 0.5636
+        }
+      },
+      "corpus_1": {
+        "50": {
+          "all_faults": 0.8289,
+          "rare_faults": 0.5909
+        },
+        "100": {
+          "all_faults": 0.8816,
+          "rare_faults": 0.6727
+        }
+      },
+      "corpus_2": {
+        "50": {
+          "all_faults": 0.75,
+          "rare_faults": 0.3091
+        },
+        "100": {
+          "all_faults": 0.8395,
+          "rare_faults": 0.5182
+        }
+      },
+      "corpus_3": {
+        "50": {
+          "all_faults": 0.8447,
+          "rare_faults": 0.4636
+        },
+        "100": {
+          "all_faults": 0.8711,
+          "rare_faults": 0.5545
+        }
+      },
+      "corpus_4": {
+        "50": {
+          "all_faults": 0.8105,
+          "rare_faults": 0.5364
+        },
+        "100": {
+          "all_faults": 0.8842,
+          "rare_faults": 0.6636
+        }
+      }
+    },
+    "600": {
+      "corpus_0": {
+        "50": {
+          "all_faults": 0.9263,
+          "rare_faults": 0.8182
+        },
+        "100": {
+          "all_faults": 0.9553,
+          "rare_faults": 0.8636
+        }
+      },
+      "corpus_1": {
+        "50": {
+          "all_faults": 0.8421,
+          "rare_faults": 0.5182
+        },
+        "100": {
+          "all_faults": 0.9,
+          "rare_faults": 0.6636
+        }
+      },
+      "corpus_2": {
+        "50": {
+          "all_faults": 0.8684,
+          "rare_faults": 0.5545
+        },
+        "100": {
+          "all_faults": 0.9132,
+          "rare_faults": 0.7
+        }
+      },
+      "corpus_3": {
+        "50": {
+          "all_faults": 0.9105,
+          "rare_faults": 0.6909
+        },
+        "100": {
+          "all_faults": 0.9263,
+          "rare_faults": 0.7455
+        }
+      },
+      "corpus_4": {
+        "50": {
+          "all_faults": 0.9053,
+          "rare_faults": 0.8
+        },
+        "100": {
+          "all_faults": 0.9632,
+          "rare_faults": 0.9182
+        }
+      }
+    },
+    "1000": {
+      "corpus_0": {
+        "50": {
+          "all_faults": 0.9342,
+          "rare_faults": 0.9091
+        },
+        "100": {
+          "all_faults": 0.9711,
+          "rare_faults": 0.9273
+        }
+      },
+      "corpus_1": {
+        "50": {
+          "all_faults": 0.9526,
+          "rare_faults": 0.9091
+        },
+        "100": {
+          "all_faults": 0.9842,
+          "rare_faults": 0.9455
+        }
+      },
+      "corpus_2": {
+        "50": {
+          "all_faults": 0.8789,
+          "rare_faults": 0.6909
+        },
+        "100": {
+          "all_faults": 0.9526,
+          "rare_faults": 0.8364
+        }
+      },
+      "corpus_3": {
+        "50": {
+          "all_faults": 0.9026,
+          "rare_faults": 0.6636
+        },
+        "100": {
+          "all_faults": 0.9342,
+          "rare_faults": 0.7727
+        }
+      },
+      "corpus_4": {
+        "50": {
+          "all_faults": 0.9368,
+          "rare_faults": 0.9091
+        },
+        "100": {
+          "all_faults": 0.9842,
+          "rare_faults": 0.9455
+        }
+      }
+    },
+    "1500": {
+      "corpus_0": {
+        "50": {
+          "all_faults": 0.95,
+          "rare_faults": 0.9091
+        },
+        "100": {
+          "all_faults": 0.9763,
+          "rare_faults": 0.9182
+        }
+      },
+      "corpus_1": {
+        "50": {
+          "all_faults": 0.9579,
+          "rare_faults": 0.9727
+        },
+        "100": {
+          "all_faults": 1.0,
+          "rare_faults": 1.0
+        }
+      },
+      "corpus_2": {
+        "50": {
+          "all_faults": 0.9211,
+          "rare_faults": 0.8273
+        },
+        "100": {
+          "all_faults": 1.0,
+          "rare_faults": 1.0
+        }
+      },
+      "corpus_3": {
+        "50": {
+          "all_faults": 0.9237,
+          "rare_faults": 0.8545
+        },
+        "100": {
+          "all_faults": 0.9842,
+          "rare_faults": 0.9455
+        }
+      },
+      "corpus_4": {
+        "50": {
+          "all_faults": 0.9447,
+          "rare_faults": 0.9091
+        },
+        "100": {
+          "all_faults": 0.9947,
+          "rare_faults": 1.0
+        }
+      }
+    },
+    "6000": {
+      "corpus_0": {
+        "50": {
+          "all_faults": 0.9263,
+          "rare_faults": 0.8364
+        },
+        "100": {
+          "all_faults": 0.9579,
+          "rare_faults": 0.9
+        }
+      },
+      "corpus_1": {
+        "50": {
+          "all_faults": 0.9395,
+          "rare_faults": 0.9
+        },
+        "100": {
+          "all_faults": 0.9737,
+          "rare_faults": 0.9545
+        }
+      },
+      "corpus_2": {
+        "50": {
+          "all_faults": 0.9421,
+          "rare_faults": 0.9
+        },
+        "100": {
+          "all_faults": 0.9868,
+          "rare_faults": 0.9727
+        }
+      },
+      "corpus_3": {
+        "50": {
+          "all_faults": 0.95,
+          "rare_faults": 0.8909
+        },
+        "100": {
+          "all_faults": 0.9816,
+          "rare_faults": 0.9727
+        }
+      },
+      "corpus_4": {
+        "50": {
+          "all_faults": 0.9395,
+          "rare_faults": 0.9455
+        },
+        "100": {
+          "all_faults": 0.9816,
+          "rare_faults": 0.9818
+        }
+      }
+    }
+  }
+}

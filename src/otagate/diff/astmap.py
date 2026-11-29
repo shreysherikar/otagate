@@ -104,7 +104,9 @@ class ControllerASTMapper:
                 continue
 
             # Non-safety check: if it's not a safety file and not non-safety, what is it?
-            if not rel_path.endswith("firmware/aeb/controller.py") and not rel_path.endswith("controller.py"):
+            if not rel_path.endswith("firmware/aeb/controller.py") and not rel_path.endswith(
+                "controller.py"
+            ):
                 # An unknown file modified outside non_safety_globs is considered unmapped safety risk
                 has_unmapped = True
                 has_safety_impact = True
@@ -122,14 +124,18 @@ class ControllerASTMapper:
 
             # Parse old and new ASTs
             try:
-                new_funcs, new_consts = self._extract_symbol_ranges(new_src) if new_src else ({}, {})
+                new_funcs, new_consts = (
+                    self._extract_symbol_ranges(new_src) if new_src else ({}, {})
+                )
             except SyntaxError as e:
                 has_unmapped = True
                 warning_msg = f"Syntax error in candidate {change.path}: {e}"
                 continue
 
             try:
-                old_funcs, old_consts = self._extract_symbol_ranges(old_src) if old_src else ({}, {})
+                old_funcs, old_consts = (
+                    self._extract_symbol_ranges(old_src) if old_src else ({}, {})
+                )
             except SyntaxError as e:
                 has_unmapped = True
                 warning_msg = f"Syntax error in baseline {change.path}: {e}"
@@ -169,7 +175,9 @@ class ControllerASTMapper:
                 if not matched:
                     # Line was modified in safety file but outside any known AST constant/function
                     has_unmapped = True
-                    warning_msg = f"Line range {start}-{end} outside any mapped block in {change.path}"
+                    warning_msg = (
+                        f"Line range {start}-{end} outside any mapped block in {change.path}"
+                    )
 
             # Map old line ranges for deleted lines
             for start, count in change.old_line_ranges:

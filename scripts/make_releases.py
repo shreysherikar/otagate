@@ -81,7 +81,9 @@ def main() -> None:
     ).stdout
 
     # 2. Release r00-refactor (no functional change)
-    r00_controller = base_controller + "\n# Routine maintenance comments: baseline logic unchanged\n"
+    r00_controller = (
+        base_controller + "\n# Routine maintenance comments: baseline logic unchanged\n"
+    )
     r00_strings = (
         '"""Human-Machine Interface (HMI) display strings."""\n\n'
         'SYSTEM_READY = "AEB System Active and Ready"\n'
@@ -121,9 +123,7 @@ def main() -> None:
     print("Created release/r02-required-decel-ego-speed")
 
     # Fault 3: GATE_HI 60 -> 50 km/h
-    f3_controller = base_controller.replace(
-        "GATE_HI = 60.0 / 3.6", "GATE_HI = 50.0 / 3.6", 1
-    )
+    f3_controller = base_controller.replace("GATE_HI = 60.0 / 3.6", "GATE_HI = 50.0 / 3.6", 1)
     create_release_branch(
         "release/r03-speed-gate-upper-bound-50",
         {CONTROLLER_REL_PATH: f3_controller},
@@ -132,9 +132,7 @@ def main() -> None:
     print("Created release/r03-speed-gate-upper-bound-50")
 
     # Fault 4: GATE_LO unit slip (10 m/s instead of 10/3.6)
-    f4_controller = base_controller.replace(
-        "GATE_LO = 10.0 / 3.6", "GATE_LO = 10.0", 1
-    )
+    f4_controller = base_controller.replace("GATE_LO = 10.0 / 3.6", "GATE_LO = 10.0", 1)
     create_release_branch(
         "release/r04-speed-gate-unit-slip",
         {CONTROLLER_REL_PATH: f4_controller},
@@ -143,9 +141,7 @@ def main() -> None:
     print("Created release/r04-speed-gate-unit-slip")
 
     # Fault 5: A_BRAKE 9.0 -> 3.5
-    f5_controller = base_controller.replace(
-        "A_BRAKE = 9.0", "A_BRAKE = 3.5", 1
-    )
+    f5_controller = base_controller.replace("A_BRAKE = 9.0", "A_BRAKE = 3.5", 1)
     create_release_branch(
         "release/r05-brake-demand-reduced",
         {CONTROLLER_REL_PATH: f5_controller},
@@ -154,9 +150,7 @@ def main() -> None:
     print("Created release/r05-brake-demand-reduced")
 
     # Fault 6: ALPHA 0.35 -> 0.04
-    f6_controller = base_controller.replace(
-        "ALPHA = 0.35", "ALPHA = 0.04", 1
-    )
+    f6_controller = base_controller.replace("ALPHA = 0.35", "ALPHA = 0.04", 1)
     create_release_branch(
         "release/r06-rate-filter-sluggish",
         {CONTROLLER_REL_PATH: f6_controller},
@@ -234,9 +228,7 @@ def main() -> None:
     print("Created release/r11-lowgrip-trigger-floor")
 
     # Fault 12: GATE_HI 60 -> 56 km/h
-    f12_controller = base_controller.replace(
-        "GATE_HI = 60.0 / 3.6", "GATE_HI = 56.0 / 3.6", 1
-    )
+    f12_controller = base_controller.replace("GATE_HI = 60.0 / 3.6", "GATE_HI = 56.0 / 3.6", 1)
     create_release_branch(
         "release/r12-speed-gate-upper-bound-56",
         {CONTROLLER_REL_PATH: f12_controller},
@@ -275,7 +267,7 @@ def main() -> None:
         if cp_idx == 9:
             val_str = str(round(val))
         else:
-            val_str = f"{val:.12g}" if isinstance(val, float) else str(val)
+            val_str = repr(val)
 
         replacement = target_fmt.format(val_str)
         auto_controller = base_controller.replace(target_orig, replacement, 1)

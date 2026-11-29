@@ -1,0 +1,29 @@
+{
+  "n_iterations": 2000,
+  "rng_seed": 11,
+  "n_releases_per_stream": 100,
+  "n_clean": 60,
+  "n_faulty": 40,
+  "policies": {
+    "fixed 20": {
+      "mean_total_runs": 1493.1,
+      "caught_rate": 0.842
+    },
+    "fixed 100": {
+      "mean_total_runs": 6512.4,
+      "caught_rate": 0.9755
+    },
+    "fixed 500": {
+      "mean_total_runs": 30582.7,
+      "caught_rate": 1.0
+    },
+    "tiered": {
+      "mean_total_runs": 1737.4,
+      "caught_rate": 0.9864
+    },
+    "tiered, 10% diffs mislabelled benign": {
+      "mean_total_runs": 1712.5,
+      "caught_rate": 0.9721
+    }
+  }
+}

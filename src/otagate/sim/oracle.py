@@ -23,9 +23,7 @@ class OracleConfig:
         if path is None:
             # Default location: config/oracle.yaml relative to project root
             candidate = (
-                Path(__file__).resolve().parent.parent.parent.parent
-                / "config"
-                / "oracle.yaml"
+                Path(__file__).resolve().parent.parent.parent.parent / "config" / "oracle.yaml"
             )
             if candidate.exists():
                 path = candidate
@@ -34,9 +32,7 @@ class OracleConfig:
                 data = yaml.safe_load(f)
             return cls(
                 impact_tolerance=float(data.get("impact_tolerance", 1.0)),
-                lateral_overlap_threshold=float(
-                    data.get("lateral_overlap_threshold", 1.8)
-                ),
+                lateral_overlap_threshold=float(data.get("lateral_overlap_threshold", 1.8)),
                 peak_decel_threshold=float(data.get("peak_decel_threshold", 2.0)),
                 safe_coast_min_gap=float(data.get("safe_coast_min_gap", 5.0)),
             )
@@ -70,16 +66,15 @@ def judge(
 
     # REQ-AEB-01: Collision mitigation
     req01 = False
-    if overlap and candidate.collided and (
-        (not baseline.collided)
-        or (candidate.impact > baseline.impact + cfg.impact_tolerance)
+    if (
+        overlap
+        and candidate.collided
+        and ((not baseline.collided) or (candidate.impact > baseline.impact + cfg.impact_tolerance))
     ):
         req01 = True
 
     # REQ-AEB-02: No false activation
-    safe_coast = (not coast.collided) and (
-        coast.min_gap > cfg.safe_coast_min_gap or (not overlap)
-    )
+    safe_coast = (not coast.collided) and (coast.min_gap > cfg.safe_coast_min_gap or (not overlap))
     req02 = False
     if (
         safe_coast

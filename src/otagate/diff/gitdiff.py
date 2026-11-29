@@ -52,7 +52,11 @@ def unified_patch(
     if base is None or head is None:
         raise ValueError("Must provide either base and head refs, or base_dir and head_dir")
 
-    cmd = ["git", "diff", f"{base}...{head}"] if "..." in f"{base}{head}" else ["git", "diff", base, head]
+    cmd = (
+        ["git", "diff", f"{base}...{head}"]
+        if "..." in f"{base}{head}"
+        else ["git", "diff", base, head]
+    )
     res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, check=True)
     return res.stdout
 
@@ -79,10 +83,14 @@ def changed_files(
         if base is None or head is None:
             raise ValueError("Must provide either base and head refs, or base_dir and head_dir")
         cmd_numstat = ["git", "diff", "--numstat", base, head]
-        res_numstat = subprocess.run(cmd_numstat, cwd=str(repo_path), capture_output=True, text=True, check=True)
+        res_numstat = subprocess.run(
+            cmd_numstat, cwd=str(repo_path), capture_output=True, text=True, check=True
+        )
         numstat_out = res_numstat.stdout
         cmd_u0 = ["git", "diff", "-U0", base, head]
-        res_u0 = subprocess.run(cmd_u0, cwd=str(repo_path), capture_output=True, text=True, check=True)
+        res_u0 = subprocess.run(
+            cmd_u0, cwd=str(repo_path), capture_output=True, text=True, check=True
+        )
         u0_out = res_u0.stdout
 
     # Parse numstat

@@ -36,7 +36,9 @@ def test_refactor_branch_r00_scores_zero(mapper, impact_graph, tier_config):
     """Verify release/r00-refactor has no functional change, scores 0, Tier 0."""
     cf = changed_files(REPO_ROOT, base="baseline", head="release/r00-refactor")
     old_srcs = {
-        f.path: subprocess.check_output(["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True)
+        f.path: subprocess.check_output(
+            ["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True
+        )
         for f in cf
         if f.path.endswith(".py")
     }
@@ -83,15 +85,21 @@ def test_handmade_fault_branches_mapping(mapper, impact_graph, tier_config):
     }
 
     for fault_id, (exp_block, exp_score, exp_tier) in expected_mapping.items():
-        branch_matches = subprocess.check_output(
-            ["git", "branch", "--list", f"*r{fault_id:02d}*"], cwd=REPO_ROOT, text=True
-        ).strip().split()
+        branch_matches = (
+            subprocess.check_output(
+                ["git", "branch", "--list", f"*r{fault_id:02d}*"], cwd=REPO_ROOT, text=True
+            )
+            .strip()
+            .split()
+        )
         assert branch_matches, f"Branch for fault {fault_id} not found"
         branch_name = branch_matches[-1]
 
         cf = changed_files(REPO_ROOT, base="baseline", head=branch_name)
         old_srcs = {
-            f.path: subprocess.check_output(["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True)
+            f.path: subprocess.check_output(
+                ["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True
+            )
             for f in cf
             if f.path.endswith(".py")
         }
@@ -138,7 +146,9 @@ def test_automatic_fault_branches_mapping(mapper, impact_graph, tier_config):
 
         cf = changed_files(REPO_ROOT, base="baseline", head=branch_name)
         old_srcs = {
-            f.path: subprocess.check_output(["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True)
+            f.path: subprocess.check_output(
+                ["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True
+            )
             for f in cf
             if f.path.endswith(".py")
         }

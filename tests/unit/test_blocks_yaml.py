@@ -56,10 +56,18 @@ def test_all_controller_definitions_mapped_to_blocks():
     # Assert exact 1:1 match
     missing_constants = ast_constants - yaml_constants
     extra_constants = yaml_constants - ast_constants
-    assert not missing_constants, f"Constants in controller.py not mapped in blocks.yaml: {missing_constants}"
-    assert not extra_constants, f"Constants in blocks.yaml not found in controller.py: {extra_constants}"
+    assert not missing_constants, (
+        f"Constants in controller.py not mapped in blocks.yaml: {missing_constants}"
+    )
+    assert not extra_constants, (
+        f"Constants in blocks.yaml not found in controller.py: {extra_constants}"
+    )
 
     missing_functions = ast_functions - yaml_functions
     extra_functions = yaml_functions - ast_functions
-    assert not missing_functions, f"Functions in controller.py not mapped in blocks.yaml: {missing_functions}"
-    assert not extra_functions, f"Functions in blocks.yaml not found in controller.py: {extra_functions}"
+    assert not missing_functions, (
+        f"Functions in controller.py not mapped in blocks.yaml: {missing_functions}"
+    )
+    assert not extra_functions, (
+        f"Functions in blocks.yaml not found in controller.py: {extra_functions}"
+    )

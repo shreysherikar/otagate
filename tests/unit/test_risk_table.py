@@ -45,11 +45,17 @@ def test_reproduce_table_4_5_distances_and_scores(impact_graph, tier_config):
     for block, exp in expected_table.items():
         d_r1 = impact_graph.shortest_distance(block, "R1")
         d_r2 = impact_graph.shortest_distance(block, "R2")
-        assert d_r1 == exp["R1"], f"Distance R1 mismatch for {block}: got {d_r1}, expected {exp['R1']}"
-        assert d_r2 == exp["R2"], f"Distance R2 mismatch for {block}: got {d_r2}, expected {exp['R2']}"
+        assert d_r1 == exp["R1"], (
+            f"Distance R1 mismatch for {block}: got {d_r1}, expected {exp['R1']}"
+        )
+        assert d_r2 == exp["R2"], (
+            f"Distance R2 mismatch for {block}: got {d_r2}, expected {exp['R2']}"
+        )
 
         res = risk({block}, impact_graph, tier_config)
-        assert abs(res.score - exp["score"]) < 1e-9, f"Score mismatch for {block}: {res.score} vs {exp['score']}"
+        assert abs(res.score - exp["score"]) < 1e-9, (
+            f"Score mismatch for {block}: {res.score} vs {exp['score']}"
+        )
         assert res.tier == exp["tier"], f"Tier mismatch for {block}: {res.tier} vs {exp['tier']}"
         assert not res.unmapped
         assert not res.is_non_functional

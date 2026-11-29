@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ from otagate.strategies.base import (
     SearchStrategy,
     SuiteStrategy,
 )
+
+warnings.filterwarnings("ignore")
 
 HAND_BRANCHES: dict[int, tuple[str, str]] = {
     1: ("release/r01-trigger-threshold-late", "ttc_trigger"),
@@ -64,6 +67,12 @@ class ExperimentHarness:
         # Engine cache
         self.candidate_engines: dict[int, Engine] = {}
         self.mutant_funcs: dict[int, str] = {}
+
+    def preload_engines(self) -> None:
+        """Pre-load and cache all 38 candidate engines."""
+        ids = list(range(1, 13)) + [101 + i for i in range(len(self.auto_mutants))]
+        for mid in ids:
+            self.get_candidate(mid)
 
     def get_candidate(self, mid: int) -> tuple[Engine, str]:
         """Obtain candidate engine and changed block for mutant id mid."""
@@ -131,20 +140,67 @@ class ExperimentHarness:
 
         first_failure: int | None = None
         count = 0
+        is_search = method == "search"
 
         while not strategy.exhausted():
             scenario, noise_seed, _ = strategy.propose()
             count += 1
 
-            # Run baseline, candidate, coasting
-            r_base = self.engine_baseline.run(scenario, noise_seed, role=0)
-            r_cand = cand_engine.run(scenario, noise_seed, role=0)
-            r_coast = self.engine_baseline.run(scenario, noise_seed, role=-1)
+            x_arr = scenario.as_array()
+            g = self.engine_baseline.run_arr(x_arr, noise_seed, role=0)
+            c = cand_engine.run_arr(x_arr, noise_seed, role=0)
+            n = self.engine_baseline.run_arr(x_arr, noise_seed, role=-1)
 
-            jdg = judge(scenario, r_base, r_cand, r_coast, self.oracle_cfg)
-            strategy.observe(jdg)
+            overlap = abs(x_arr[5]) < self.oracle_cfg.lateral_overlap_threshold
+            req01 = bool(
+                overlap
+                and c[1]
+                and ((not g[1]) or (c[2] > g[2] + self.oracle_cfg.impact_tolerance))
+            )
+            safe_coast = bool(
+                (not n[1]) and (n[0] > self.oracle_cfg.safe_coast_min_gap or not overlap)
+            )
+            req02 = bool(
+                safe_coast
+                and (c[3] > self.oracle_cfg.peak_decel_threshold)
+                and (g[3] <= self.oracle_cfg.peak_decel_threshold)
+            )
+            violated = req01 or req02
 
-            if jdg.violated and first_failure is None:
+            if is_search:
+                from otagate.sim.scenario import RunResult
+
+                r_base = RunResult(
+                    min_gap=float(g[0]),
+                    collided=bool(g[1]),
+                    impact=float(g[2]),
+                    peak_decel=float(g[3]),
+                    m_trig=float(g[4]),
+                    m_gate=float(g[5]),
+                    m_lat=float(g[6]),
+                )
+                r_cand = RunResult(
+                    min_gap=float(c[0]),
+                    collided=bool(c[1]),
+                    impact=float(c[2]),
+                    peak_decel=float(c[3]),
+                    m_trig=float(c[4]),
+                    m_gate=float(c[5]),
+                    m_lat=float(c[6]),
+                )
+                r_coast = RunResult(
+                    min_gap=float(n[0]),
+                    collided=bool(n[1]),
+                    impact=float(n[2]),
+                    peak_decel=float(n[3]),
+                    m_trig=float(n[4]),
+                    m_gate=float(n[5]),
+                    m_lat=float(n[6]),
+                )
+                jdg = judge(scenario, r_base, r_cand, r_coast, self.oracle_cfg)
+                strategy.observe(jdg)
+
+            if violated and first_failure is None:
                 first_failure = count
                 break
 
@@ -154,3 +210,58 @@ class ExperimentHarness:
             "seed": seed,
             "first": first_failure,
         }
+
+
+_GLOBAL_HARNESS: ExperimentHarness | None = None
+
+
+def _init_worker(repo_root: Path, cache_dir: Path, corpus: Corpus, automut_path: Path) -> None:
+    """Worker process initializer loading harness once per process."""
+    global _GLOBAL_HARNESS
+    warnings.filterwarnings("ignore")
+    _GLOBAL_HARNESS = ExperimentHarness(repo_root, cache_dir, corpus, automut_path)
+    _GLOBAL_HARNESS.preload_engines()
+
+
+def _worker_run(args: tuple[str, int, int]) -> dict[str, Any]:
+    """Worker task execution with zero argument serialization overhead."""
+    assert _GLOBAL_HARNESS is not None
+    method, mid, seed = args
+    return _GLOBAL_HARNESS.run_trial(method, mid, seed)
+
+
+def run_all_experiments(
+    repo_root: Path,
+    cache_dir: Path,
+    corpus: Corpus,
+    automut_path: Path,
+    n_jobs: int = 6,
+    output_file: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Run all 9,158 experimental trials in parallel."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    with open(automut_path, "r", encoding="utf-8") as f:
+        auto_all = json.load(f)
+    kept_auto = [m for m in auto_all if m.get("screen_rate", 0) >= 0.0002]
+
+    ids = list(range(1, 13)) + [101 + i for i in range(len(kept_auto))]
+
+    methods = ("random", "boundary", "ours", "ours_wrongdiff", "ours_1500", "search")
+    jobs = [(m, mu, 3000 + s) for m in methods for mu in ids for s in range(40)]
+    jobs += [("suite", mu, 0) for mu in ids]
+
+    with ProcessPoolExecutor(
+        max_workers=n_jobs,
+        initializer=_init_worker,
+        initargs=(repo_root, cache_dir, corpus, automut_path),
+    ) as pool:
+        results = list(pool.map(_worker_run, jobs, chunksize=32))
+
+    if output_file is not None:
+        out_p = Path(output_file)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_p, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=2)
+
+    return results

@@ -78,11 +78,12 @@ def test_summary_table_reproduction(golden_results):
         m = row["method"]
         exp_rate = float(row["rate"])
 
-        match = summary_df[(summary_df["subset"] == s_name) & (summary_df["N"] == N)]
-        assert len(match) == 1, f"Missing entry for {s_name} at N={N}"
-        assert m in match.columns, f"Missing method {m} in summary_df"
+        match = summary_df[
+            (summary_df["set"] == s_name) & (summary_df["N"] == N) & (summary_df["method"] == m)
+        ]
+        assert len(match) == 1, f"Missing entry for {s_name} at N={N} method={m}"
 
-        act_rate = float(match[m].iloc[0])
+        act_rate = float(match["rate"].iloc[0])
         assert abs(exp_rate - act_rate) < 1e-9, (
             f"Rate mismatch for {m} in {s_name} N={N}: expected {exp_rate}, got {act_rate}"
         )

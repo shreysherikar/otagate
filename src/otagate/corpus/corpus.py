@@ -217,7 +217,7 @@ def build_corpus(
     seed0: int = 5_000_000,
     baseline_hash: str | None = None,
 ) -> Corpus:
-    """Build baseline regression corpus identically to research/build_corpus.py."""
+    """Build baseline regression corpus using uniform random draws over the 8D ODD with np.random.default_rng(rng_seed) and noise seeds seed0 + i identically to research/build_corpus.py."""
     rng = np.random.default_rng(rng_seed)
     X = LO + (HI - LO) * rng.random((n, 8))
     S = np.arange(n, dtype=np.int64) + seed0

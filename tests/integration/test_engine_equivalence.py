@@ -360,4 +360,3 @@ def test_side_by_side_legacy_aebsim_equivalence(golden_sim_data):
             assert int(new_jdg.behaviour_differed) == int(leg_jdg[5]), (
                 f"Side-by-side auto {101 + a_idx} behaviour differed mismatch at scenario {i}"
             )
-
