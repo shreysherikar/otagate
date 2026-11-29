@@ -31,7 +31,7 @@ HOLD_MAX = 0.3
 
 # block: sensor_filter
 def range_measure(g):
-    return g
+    return np.round(g / 2.0) * 2.0
 
 
 def filter_rate(vc_f, r):
