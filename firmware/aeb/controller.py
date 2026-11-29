@@ -23,7 +23,7 @@ LAT_TH = 1.5
 
 # block: speed_gate
 GATE_LO = 10.0 / 3.6
-GATE_HI = 60.0 / 3.6
+GATE_HI = 14.1666666667
 
 # block: track_mgmt
 HOLD_MAX = 0.3
