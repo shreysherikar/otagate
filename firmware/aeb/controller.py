@@ -40,7 +40,7 @@ def filter_rate(vc_f, r):
 
 # block: track_mgmt
 def track_after_dropout(track):
-    return track
+    return False
 
 
 def track_valid(hold_steps, dt):
