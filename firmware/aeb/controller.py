@@ -76,6 +76,8 @@ def in_path(lat):
 
 # block: brake_actuation
 def release_early(brake_on, a_req):
+    if a_req < 2.0:
+        return False
     return brake_on
 
 
