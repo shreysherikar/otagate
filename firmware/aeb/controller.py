@@ -11,7 +11,7 @@ MU_K = 0.5
 OFFSET = 1.0
 
 # block: brake_actuation
-A_BRAKE = 9.0
+A_BRAKE = 3.6
 DELAY_STEPS = 7
 JERK = 40.0
 
