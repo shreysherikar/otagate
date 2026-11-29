@@ -1,0 +1,61 @@
+# Configuration of firmware architecture blocks, functions, and constants.
+# Each function and constant in firmware/aeb/controller.py must belong to exactly one block.
+
+blocks:
+  ttc_trigger:
+    description: "Time-to-collision trigger calculation and required deceleration"
+    constants:
+      - A_TRIG
+      - MU_K
+      - OFFSET
+    functions:
+      - closing_basis
+      - required_decel
+      - base_trigger
+      - adjust_trigger
+
+  brake_actuation:
+    description: "Brake command generation, delay buffer, and jerk limiting"
+    constants:
+      - A_BRAKE
+      - DELAY_STEPS
+      - JERK
+    functions:
+      - release_early
+      - brake_command
+
+  sensor_filter:
+    description: "Range sensor measurement and closing rate exponential filtering"
+    constants:
+      - ALPHA
+    functions:
+      - range_measure
+      - filter_rate
+
+  lateral_gate:
+    description: "Lateral corridor overlap limit gate"
+    constants:
+      - LAT_TH
+    functions:
+      - in_path
+
+  speed_gate:
+    description: "Ego vehicle operational speed window gate"
+    constants:
+      - GATE_LO
+      - GATE_HI
+    functions:
+      - speed_gate
+
+  track_mgmt:
+    description: "Lead vehicle tracking continuity and dropout timeout management"
+    constants:
+      - HOLD_MAX
+    functions:
+      - track_after_dropout
+      - track_valid
+
+non_safety_globs:
+  - "firmware/hmi/**"
+  - "docs/**"
+  - "*.md"

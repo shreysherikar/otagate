@@ -1,0 +1,15 @@
+# Differential oracle threshold configuration
+
+# REQ-AEB-01: Collision mitigation
+# Maximum allowed increase in impact speed compared to baseline (m/s)
+impact_tolerance: 1.0
+
+# Lateral overlap threshold for physical collision possibility (m)
+lateral_overlap_threshold: 1.8
+
+# REQ-AEB-02: No false activation
+# Peak deceleration threshold defining unintended braking (m/s^2)
+peak_decel_threshold: 2.0
+
+# Minimum gap required in coasting run to classify coasting as safe (m)
+safe_coast_min_gap: 5.0
