@@ -81,3 +81,5 @@ def release_early(brake_on, a_req):
 
 def brake_command(mu):
     return min(A_BRAKE, mu * 9.81)
+
+# Routine maintenance comments: baseline logic unchanged
