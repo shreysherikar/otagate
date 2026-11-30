@@ -94,3 +94,28 @@ def test_refactor_r00_produces_go(gate):
     cov_evt = [e for e in events if getattr(e, "type", "") == "coverage"][-1]
     assert cov_evt.coverage.behaviour_differed_from_baseline == 0
     assert cov_evt.coverage.runs == 20
+
+
+def test_replay_does_not_modify_working_tree(gate, tmp_path):
+    """Verify that replay works with uncommitted working tree changes without modifying the tree."""
+    # Create an evidence pack first by running r11
+    events = list(gate.run("baseline", "release/r11-lowgrip-trigger-floor", seed=1))
+    verdict = next(e for e in events if isinstance(e, VerdictEvent))
+    ev_dir = Path(verdict.evidence_dir)
+
+    # Introduce a dummy uncommitted change in the working tree
+    dirty_file = REPO_ROOT / "firmware" / "aeb" / "dirty_test_marker.txt"
+    dirty_file.write_text("uncommitted dirty marker", encoding="utf-8")
+
+    try:
+        # Run replay
+        res = replay(ev_dir, repo_root=REPO_ROOT)
+        assert res.success is True
+        assert res.status == "REPRODUCED"
+
+        # Assert working tree still has the exact uncommitted dirty file and status
+        assert dirty_file.exists()
+        assert dirty_file.read_text(encoding="utf-8") == "uncommitted dirty marker"
+    finally:
+        if dirty_file.exists():
+            dirty_file.unlink()
