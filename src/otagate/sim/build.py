@@ -18,8 +18,9 @@ from otagate.sim.scenario import RunResult, Scenario
 class Engine:
     """Wrapper around a compiled release simulation engine."""
 
-    def __init__(self, simulate_fn: Callable):
+    def __init__(self, simulate_fn: Callable, simulate_trace_fn: Callable | None = None):
         self._simulate = simulate_fn
+        self._simulate_trace = simulate_trace_fn
 
     def run(self, scenario: Scenario, seed: int, role: int = 0) -> RunResult:
         """Execute simulation on a Scenario dataclass and return a RunResult."""
@@ -38,6 +39,30 @@ class Engine:
     def run_arr(self, x: Any, seed: int, role: int = 0) -> tuple:
         """Raw-array fast path returning 7-tuple matching legacy format."""
         return self._simulate(x, role, seed)
+
+    def trace(self, scenario: Scenario | Any, seed: int, role: int = 0) -> dict[str, Any]:
+        """Execute simulation and return step-by-step state arrays."""
+        if self._simulate_trace is None:
+            raise NotImplementedError("Engine was compiled without simulate_trace support")
+        x = scenario.as_array() if isinstance(scenario, Scenario) else scenario
+        res = self._simulate_trace(x, role, seed)
+        return {
+            "t": res[0],
+            "ego_x": res[1],
+            "lead_x": res[2],
+            "ego_v": res[3],
+            "lead_v": res[4],
+            "gap": res[5],
+            "decel_cmd": res[6],
+            "decel_applied": res[7],
+            "brake_on": res[8],
+            "a_req": res[9],
+            "track_ok": res[10],
+            "min_gap": float(res[11]),
+            "collided": bool(res[12]),
+            "impact": float(res[13]),
+            "peak_decel": float(res[14]),
+        }
 
 
 def build_engine(controller_source: str, cache_dir: Path) -> Engine:
@@ -79,4 +104,5 @@ def build_engine(controller_source: str, cache_dir: Path) -> Engine:
         mod = importlib.import_module(module_name)
 
     simulate_fn = mod.simulate
-    return Engine(simulate_fn)
+    simulate_trace_fn = getattr(mod, "simulate_trace", None)
+    return Engine(simulate_fn, simulate_trace_fn)
