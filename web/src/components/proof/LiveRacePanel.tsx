@@ -114,6 +114,7 @@ function LaneStrip({
         viewBox={`0 0 ${svgW} ${svgH}`}
         width="100%"
         height={svgH}
+        preserveAspectRatio="none"
         role="img"
         aria-label={`${title} lockstep strip: ${ticks.length} runs rendered`}
         style={{
@@ -139,6 +140,24 @@ function LaneStrip({
           );
         })}
       </svg>
+      <div
+        className="mono"
+        data-testid={`lane-scale-${methodKey}`}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          marginTop: 4,
+          fontSize: 12,
+          color: "var(--text-muted)",
+        }}
+      >
+        <span>0</span>
+        <span>100</span>
+        <span>200</span>
+        <span>300</span>
+        <span>400</span>
+        <span>{budget} (budget)</span>
+      </div>
     </div>
   );
 }
@@ -739,19 +758,68 @@ export function LiveRacePanel({
       <p style={{ margin: "10px 0 0", color: "var(--text-muted)" }}>
         One race is an example. The distribution below is the evidence.
       </p>
-      <p
-        data-testid="race-context-note"
-        style={{ margin: "6px 0 0", color: "var(--text-muted)" }}
-      >
-        {summaryStats.hcRand &&
+      {summaryStats.hcRand &&
         summaryStats.hcOurs &&
         summaryStats.acRand &&
         summaryStats.acOurs &&
         summaryStats.handOurs &&
-        summaryStats.autoOurs
-          ? `Non-rare only at N=100 — ${summaryStats.hcOurs.count} hand-made non-rare: random ${summaryStats.hcRand.pct}, ours ${summaryStats.hcOurs.pct}, wrong-diff ${summaryStats.hcWrong?.pct}, surrogate search ${summaryStats.hcSearch?.pct}; ${summaryStats.acOurs.count} held-out non-rare: random ${summaryStats.acRand.pct}, ours ${summaryStats.acOurs.pct}, wrong-diff ${summaryStats.acWrong?.pct}, surrogate search ${summaryStats.acSearch?.pct}. Across all 12 hand-made faults (N=100): ours ${summaryStats.handOurs} vs random ${summaryStats.handRand} (wrong-diff ${summaryStats.handWrong}, search ${summaryStats.handSearch}); across all 26 held-out faults (N=100): ours ${summaryStats.autoOurs} vs random ${summaryStats.autoRand} (wrong-diff ${summaryStats.autoWrong}, search ${summaryStats.autoSearch}).`
-          : "See the Controls Table below for real aggregate rates across all 12 hand-made and 26 held-out faults, wrong-diff control, and surrogate search."}
-      </p>
+        summaryStats.autoOurs && (
+          <table
+            className="data-table"
+            data-testid="race-context-table"
+            style={{ marginTop: 10 }}
+          >
+            <thead>
+              <tr>
+                <th>Fault set</th>
+                <th>Faults</th>
+                <th>N</th>
+                <th>Random</th>
+                <th>Ours</th>
+                <th>Wrong-diff control</th>
+                <th>Surrogate search</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Hand-made (non-rare)</td>
+                <td className="mono">{summaryStats.hcOurs.count}</td>
+                <td className="mono">100</td>
+                <td className="mono">{summaryStats.hcRand.pct}</td>
+                <td className="mono">{summaryStats.hcOurs.pct}</td>
+                <td className="mono">{summaryStats.hcWrong?.pct}</td>
+                <td className="mono">{summaryStats.hcSearch?.pct}</td>
+              </tr>
+              <tr>
+                <td>Held-out (non-rare)</td>
+                <td className="mono">{summaryStats.acOurs.count}</td>
+                <td className="mono">100</td>
+                <td className="mono">{summaryStats.acRand.pct}</td>
+                <td className="mono">{summaryStats.acOurs.pct}</td>
+                <td className="mono">{summaryStats.acWrong?.pct}</td>
+                <td className="mono">{summaryStats.acSearch?.pct}</td>
+              </tr>
+              <tr>
+                <td>All hand-made</td>
+                <td className="mono">12</td>
+                <td className="mono">100</td>
+                <td className="mono">{summaryStats.handRand}</td>
+                <td className="mono">{summaryStats.handOurs}</td>
+                <td className="mono">{summaryStats.handWrong}</td>
+                <td className="mono">{summaryStats.handSearch}</td>
+              </tr>
+              <tr>
+                <td>All held-out</td>
+                <td className="mono">26</td>
+                <td className="mono">100</td>
+                <td className="mono">{summaryStats.autoRand}</td>
+                <td className="mono">{summaryStats.autoOurs}</td>
+                <td className="mono">{summaryStats.autoWrong}</td>
+                <td className="mono">{summaryStats.autoSearch}</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
 
       {batchError && <div className="alert alert-red" style={{ marginTop: 10 }}>{batchError}</div>}
       {batchResult && <BatchStripPlot batch={batchResult} />}

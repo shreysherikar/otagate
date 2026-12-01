@@ -83,15 +83,31 @@ test.describe("OTA-Gate Proof View", () => {
       return `${((hits / rows.length) * 100).toFixed(1)}%`;
     };
 
-    const contextNote = page.getByTestId("race-context-note");
-    await expect(contextNote).toContainText("8 hand-made non-rare:", { timeout: 20_000 });
-    await expect(contextNote).toContainText(ratePct(handCommon, "random", 100));
-    await expect(contextNote).toContainText(ratePct(handCommon, "ours", 100));
-    await expect(contextNote).toContainText("19 held-out non-rare:");
-    await expect(contextNote).toContainText(ratePct(autoCommon, "random", 100));
-    await expect(contextNote).toContainText(ratePct(autoCommon, "ours", 100));
-    await expect(contextNote).toContainText(ratePct(autoCommon, "search", 100));
-    await expect(contextNote).not.toContainText("smaller");
+    const contextTable = page.getByTestId("race-context-table");
+    await expect(contextTable).toBeVisible({ timeout: 20_000 });
+    await expect(contextTable).toContainText("Hand-made (non-rare)");
+    await expect(contextTable).toContainText(ratePct(handCommon, "random", 100));
+    await expect(contextTable).toContainText(ratePct(handCommon, "ours", 100));
+    await expect(contextTable).toContainText("Held-out (non-rare)");
+    await expect(contextTable).toContainText(ratePct(autoCommon, "random", 100));
+    await expect(contextTable).toContainText(ratePct(autoCommon, "ours", 100));
+    await expect(contextTable).toContainText(ratePct(autoCommon, "search", 100));
+    await expect(contextTable).toContainText("All hand-made");
+    await expect(contextTable).toContainText("All held-out");
+
+    // Verify full-width left-aligned progress strips with 0..500 scale labels
+    await expect(page.getByTestId("lane-scale-random")).toContainText("0");
+    await expect(page.getByTestId("lane-scale-random")).toContainText("500 (budget)");
+    await expect(page.getByTestId("lane-scale-ours")).toContainText("0");
+    await expect(page.getByTestId("lane-scale-ours")).toContainText("500 (budget)");
+
+    // Verify Release Stream subtitle and Corpus-size note
+    await expect(
+      page.getByText(/simulated release streams \(project's own injected faults\)/i),
+    ).toBeVisible();
+    await expect(page.getByTestId("corpus-size-note")).toHaveText(
+      "Larger corpora give no further gain beyond about 1,500 scenarios; differences are within the observed ranges.",
+    );
 
     // Start live race and verify both lanes complete with detection counters
     await page.getByTestId("start-race-btn").click();

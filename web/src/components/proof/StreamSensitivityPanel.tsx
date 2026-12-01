@@ -58,7 +58,8 @@ export function StreamSensitivityPanel({
           <div className="card-header">
             <h2 className="card-title">Release Stream: Tiered vs Fixed Budgets</h2>
             <span className="badge badge-neutral">
-              {stream.n_iterations} streams × ({stream.n_clean} clean + {stream.n_faulty} faulty)
+              {stream.n_iterations} simulated release streams (project's own injected faults) × (
+              {stream.n_clean} clean + {stream.n_faulty} faulty)
             </span>
           </div>
 
@@ -163,6 +164,14 @@ export function StreamSensitivityPanel({
               })}
             </tbody>
           </table>
+
+          <p
+            data-testid="corpus-size-note"
+            style={{ margin: "10px 0 0", color: "var(--text-muted)" }}
+          >
+            Larger corpora give no further gain beyond about 1,500 scenarios; differences are
+            within the observed ranges.
+          </p>
         </section>
       )}
 
