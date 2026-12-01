@@ -1,0 +1,7 @@
+# Exact core dependency versions used to generate frozen golden/ artifacts (Python 3.14.7)
+numpy==2.5.5
+numba==0.68.1
+scipy==1.18.1
+scikit-learn==1.9.1
+pandas==3.1.1
+pydantic==2.14.4

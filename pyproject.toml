@@ -7,7 +7,7 @@ name = "otagate"
 version = "0.1.0"
 description = "Diff-Driven Test Prioritisation and Safety Gate for Vehicle OTA Updates"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.15"
 authors = [
     { name = "OTA-Gate Contributors" }
 ]
@@ -43,7 +43,7 @@ where = ["src"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 exclude = [
     "research",
     ".venv",
@@ -55,7 +55,7 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 warn_return_any = false
 warn_unused_configs = true
 disallow_untyped_defs = false
