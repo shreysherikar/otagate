@@ -255,7 +255,7 @@ def _format_github_markdown(
     lines.append(f"Evidence pack: `{verdict_evt.evidence_dir}` · Reproduce: `{repro_cmd}`")
     lines.append("")
     lines.append(
-        f'_GO means "no regression found within this budget", not proof of safety. '
+        f'_GO means "no regression found within this budget", not proof of absence of defects. '
         f"{SIMULATOR_DISCLAIMER}; risk weights are placeholders._"
     )
     return "\n".join(lines)
