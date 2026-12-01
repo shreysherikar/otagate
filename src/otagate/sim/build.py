@@ -6,13 +6,18 @@ code with the simulation engine template, caching it to disk for Numba reuse.
 
 import hashlib
 import importlib
+import os
 import sys
+import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from otagate.sim.engine_template import ENGINE_TEMPLATE_CODE
 from otagate.sim.scenario import RunResult, Scenario
+
+_BUILD_LOCK = threading.Lock()
 
 
 class Engine:
@@ -92,16 +97,28 @@ def build_engine(controller_source: str, cache_dir: Path) -> Engine:
     module_name = f"rel_{h}"
     module_path = cache_dir / f"{module_name}.py"
 
-    # Write source file if not present
-    if not module_path.exists():
-        with open(module_path, "w", encoding="utf-8") as f:
-            f.write(combined_content)
+    with _BUILD_LOCK:
+        # Write source file atomically if not present
+        if not module_path.exists():
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=f".{module_name}_",
+                suffix=".py.tmp",
+                dir=str(cache_dir),
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(combined_content)
+                os.replace(tmp_name, module_path)
+            except BaseException:
+                if os.path.exists(tmp_name):
+                    os.unlink(tmp_name)
+                raise
 
-    # Import module
-    if module_name in sys.modules:
-        mod = sys.modules[module_name]
-    else:
-        mod = importlib.import_module(module_name)
+        # Import module
+        if module_name in sys.modules:
+            mod = sys.modules[module_name]
+        else:
+            mod = importlib.import_module(module_name)
 
     simulate_fn = mod.simulate
     simulate_trace_fn = getattr(mod, "simulate_trace", None)

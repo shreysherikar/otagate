@@ -103,11 +103,12 @@ class Gate:
         repo: Path | str,
         corpus_path: Path | str,
         cfg: GateConfig | None = None,
+        corpus: Corpus | None = None,
     ) -> None:
         self.repo = Path(repo).resolve()
         self.corpus_path = Path(corpus_path).resolve()
         self.cfg = cfg if cfg is not None else GateConfig.load_default(self.repo)
-        self.corpus = Corpus.load(self.corpus_path)
+        self.corpus = corpus if corpus is not None else Corpus.load(self.corpus_path)
         self._lock = threading.Lock()
 
     def run(
@@ -119,6 +120,7 @@ class Gate:
         budget: int | None = None,
         full: bool = False,
         pace_ms: int = 0,
+        gate_run_id: str | None = None,
     ) -> Iterator[GateEvent]:
         """Execute the gate pipeline from diff to verdict, emitting structured events.
 
@@ -136,6 +138,8 @@ class Gate:
             If True, continue simulation to the end of the budget even after violations.
         pace_ms : int, default 0
             Optional delay in milliseconds between simulation events for UI pacing.
+        gate_run_id : str, optional
+            Optional caller-supplied run identifier.
 
         Yields
         ------
@@ -150,6 +154,7 @@ class Gate:
                 budget_override=budget,
                 full=full,
                 pace_ms=pace_ms,
+                gate_run_id=gate_run_id,
             )
 
     def _run_pipeline(
@@ -160,8 +165,10 @@ class Gate:
         budget_override: int | None,
         full: bool,
         pace_ms: int,
+        gate_run_id: str | None = None,
     ) -> Iterator[GateEvent]:
-        gate_run_id = uuid.uuid4().hex[:12]
+        run_id = gate_run_id if gate_run_id is not None else uuid.uuid4().hex[:12]
+        gate_run_id = run_id
         base_sha = _resolve_rev(self.repo, base)
         head_sha = _resolve_rev(self.repo, head)
 
@@ -467,6 +474,7 @@ class Gate:
                     break
 
         yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="simulate", status="done")
+        yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="oracle", status="started")
         yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="oracle", status="done")
 
         # 7. Stage: verdict
@@ -520,6 +528,8 @@ class Gate:
             coverage=coverage_tracker.to_schema(),
         )
 
+        yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="verdict", status="done")
+
         yield VerdictEvent(
             ts=_iso_now(),
             gate_run_id=gate_run_id,
@@ -528,5 +538,3 @@ class Gate:
             first_failure_run=first_failure,
             evidence_dir=evidence_dir.as_posix(),
         )
-
-        yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="verdict", status="done")
