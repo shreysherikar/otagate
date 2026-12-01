@@ -74,6 +74,30 @@ def test_cli_gate_r00_go_exit_0(tmp_path: Path) -> None:
     assert "Runs executed   : 20" in res.output
     assert "Verdict         : GO" in res.output
     assert "No regression found within this budget" in res.output
+    assert "otagate replay" not in res.output
+    assert "otagate gate --base baseline --head release/r00-refactor --seed 1" in res.output
+
+    res_gh = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r00-refactor",
+            "--seed",
+            "1",
+            "--format",
+            "github",
+            "--evidence-dir",
+            str(ev_base),
+            "--repo",
+            str(REPO_ROOT),
+        ],
+    )
+    assert res_gh.exit_code == 0, res_gh.output
+    assert "otagate replay" not in res_gh.output
+    assert "otagate gate --base baseline --head release/r00-refactor --seed 1" in res_gh.output
 
 
 def test_cli_gate_error_exit_codes(tmp_path: Path) -> None:

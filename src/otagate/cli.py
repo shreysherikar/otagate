@@ -247,10 +247,12 @@ def _format_github_markdown(
         )
         lines.append("")
 
-    lines.append(
-        f"Evidence pack: `{verdict_evt.evidence_dir}` · "
-        f"Reproduce: `otagate replay {verdict_evt.evidence_dir}`"
+    repro_cmd = (
+        f"otagate gate --base {base} --head {head} --seed {started_evt.seed}"
+        if verdict_evt.verdict == "GO"
+        else f"otagate replay {verdict_evt.evidence_dir}"
     )
+    lines.append(f"Evidence pack: `{verdict_evt.evidence_dir}` · Reproduce: `{repro_cmd}`")
     lines.append("")
     lines.append(
         f'_GO means "no regression found within this budget", not proof of safety. '
@@ -470,9 +472,16 @@ def gate(
                 err=out_stream_err,
             )
         typer.echo(f"Evidence        : {verdict_evt.evidence_dir}", err=out_stream_err)
-        typer.echo(
-            f"Replay          : otagate replay {verdict_evt.evidence_dir}", err=out_stream_err
-        )
+        if verdict_evt.verdict == "GO":
+            typer.echo(
+                f"Reproduce       : otagate gate --base {base_ref_resolved} "
+                f"--head {head_ref_resolved} --seed {started_evt.seed}",
+                err=out_stream_err,
+            )
+        else:
+            typer.echo(
+                f"Replay          : otagate replay {verdict_evt.evidence_dir}", err=out_stream_err
+            )
 
     raise typer.Exit(code=1 if verdict_evt.verdict == "NO-GO" else 0)
 
