@@ -118,6 +118,7 @@ def validate_workflows() -> None:
         "fetch-depth: 0",
         "'+refs/heads/release/*:refs/heads/release/*'",
         "refs/tags/baseline:refs/tags/baseline",
+        "-c constraints.txt",
         "runner.os",
         "cache_meta.outputs.py",
         "cache_meta.outputs.numba",
@@ -147,9 +148,19 @@ def validate_workflows() -> None:
         if not isinstance(job_cfg, dict) or not job_cfg.get("steps"):
             raise AssertionError(f"tests.yml missing job or commands: {job_name}")
 
+    if not (REPO_ROOT / "constraints.txt").is_file():
+        raise FileNotFoundError("Missing constraints.txt")
+
+    repro_strategy = tests_jobs["experiment-repro"].get("strategy", {})
+    if repro_strategy.get("fail-fast") is not False or repro_strategy.get("matrix", {}).get(
+        "python-version"
+    ) != ["3.14", "3.12"]:
+        raise AssertionError(f"tests.yml experiment-repro matrix mismatch: {repro_strategy!r}")
+
     for required_fragment in (
         "'+refs/heads/release/*:refs/heads/release/*'",
         "refs/tags/baseline:refs/tags/baseline",
+        "-c constraints.txt",
         "ruff check",
         "ruff format --check",
         "mypy src tests",

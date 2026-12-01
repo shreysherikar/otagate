@@ -75,7 +75,7 @@ def test_tests_workflow_schema_and_suites() -> None:
     assert "experiment-repro" in jobs
     assert "web-and-e2e" in jobs
 
-    # Verify release/* branch & baseline tag hydration in every job
+    # Verify release/* branch & baseline tag hydration and constraints in every job
     assert "'+refs/heads/release/*:refs/heads/release/*'" in raw_text
     assert "refs/tags/baseline:refs/tags/baseline" in raw_text
     for job_name in ("lint-and-tests", "experiment-repro", "web-and-e2e"):
@@ -84,6 +84,17 @@ def test_tests_workflow_schema_and_suites() -> None:
             "'+refs/heads/release/*:refs/heads/release/*'" in str(c.get("run", ""))
             for c in job_cmds
         ), f"tests.yml job {job_name} missing local release/* fetch"
+        assert any("-c constraints.txt" in str(c.get("run", "")) for c in job_cmds), (
+            f"tests.yml job {job_name} missing -c constraints.txt"
+        )
+
+    repro_strategy = jobs["experiment-repro"]["strategy"]
+    assert repro_strategy["fail-fast"] is False
+    assert repro_strategy["matrix"]["python-version"] == ["3.14", "3.12"]
+
+    constraints_text = (REPO_ROOT / "constraints.txt").read_text(encoding="utf-8")
+    for pkg in ("numpy==", "numba==", "scipy==", "scikit-learn==", "pandas==", "pydantic=="):
+        assert pkg in constraints_text
 
     for required in (
         "ruff check",
