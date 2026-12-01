@@ -1,0 +1,169 @@
+import fs from "node:fs";
+import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+test.describe("OTA-Gate Web UI", () => {
+  test.beforeEach(async ({ page, baseURL }) => {
+    // Enforce zero outbound network access during UI execution
+    const originPrefix = baseURL ?? "http://127.0.0.1:8123";
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (
+        url.startsWith(originPrefix) ||
+        url.startsWith("data:") ||
+        url.startsWith("blob:")
+      ) {
+        route.continue();
+      } else {
+        route.abort("blockedbyclient");
+      }
+    });
+  });
+
+  test("(a) r00 refactor shows GO after 20 runs without claiming safety", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("release-select")).toBeVisible({ timeout: 25_000 });
+
+    await page.getByTestId("release-select").selectOption("release/r00-refactor");
+    await page.getByTestId("run-gate-btn").click();
+
+    // Playback can be skipped cleanly or completes in ~0.5s
+    const skipBtn = page.getByTestId("skip-playback-btn");
+    if (await skipBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await skipBtn.click();
+    }
+
+    const banner = page.getByTestId("verdict-banner");
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    const bannerText = (await banner.textContent()) ?? "";
+    expect(bannerText).toContain("Verdict: GO");
+    expect(bannerText).toContain("No regression found within this budget (20 runs)");
+    // Honest wording assertion: never claim the software is safe
+    expect(bannerText.toLowerCase()).not.toContain("safe");
+
+    await expect(page.getByTestId("counter-runs")).toHaveText("20 / 20");
+  });
+
+  test("(b, c) r11 shows NO-GO at run 39, draws replay canvas, scrubs, downloads evidence zip, and re-verifies", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("release-select")).toBeVisible({ timeout: 25_000 });
+    await page.getByTestId("release-select").selectOption("release/r11-lowgrip-trigger-floor");
+    await page.getByTestId("run-gate-btn").click();
+
+    const skipBtn = page.getByTestId("skip-playback-btn");
+    if (await skipBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await skipBtn.click();
+    }
+
+    const banner = page.getByTestId("verdict-banner");
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    await expect(banner).toContainText("Verdict: NO-GO");
+    await expect(banner).toContainText("collides");
+
+    // Failing run indicator at run #39 and non-blank Run Grid canvas
+    await expect(page.getByTestId("failing-run-cell")).toContainText("#39");
+    const gridPixels = await page.getByTestId("run-grid-canvas").evaluate((c) => {
+      const canvas = c as HTMLCanvasElement;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return 0;
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let nonZero = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 0) nonZero++;
+      }
+      return nonZero;
+    });
+    expect(gridPixels).toBeGreaterThan(100);
+
+    // Replay canvas draws non-blank scene and scrubber updates time readout
+    const replayCanvas = page.getByTestId("replay-canvas");
+    await expect(replayCanvas).toBeVisible();
+    const scrubber = page.getByTestId("replay-scrubber");
+    await expect(scrubber).toBeVisible();
+    await scrubber.fill("3.5");
+    await scrubber.dispatchEvent("change");
+    await expect(page.getByTestId("replay-time-readout")).toContainText("3.50s");
+
+    const replayPixels = await replayCanvas.evaluate((c) => {
+      const canvas = c as HTMLCanvasElement;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return 0;
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let nonZero = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 0) nonZero++;
+      }
+      return nonZero;
+    });
+    expect(replayPixels).toBeGreaterThan(1000);
+
+    // Evidence zip download contains verdict.json
+    const dlHref = await page.getByTestId("download-evidence-btn").getAttribute("href");
+    expect(dlHref).toBeTruthy();
+    const dlResp = await request.get(dlHref!);
+    expect(dlResp.status()).toBe(200);
+    const buf = await dlResp.body();
+    expect(buf.includes(Buffer.from("verdict.json"))).toBe(true);
+
+    // Re-verify button shows REPRODUCED
+    await page.getByTestId("reverify-btn").click();
+    await expect(page.getByTestId("verify-status")).toContainText("REPRODUCED", {
+      timeout: 20_000,
+    });
+  });
+
+  test("(d) reduced-motion mode renders final states immediately", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await expect(page.getByTestId("release-select")).toBeVisible({ timeout: 25_000 });
+    await page.getByTestId("release-select").selectOption("release/r11-lowgrip-trigger-floor");
+    await page.getByTestId("run-gate-btn").click();
+
+    await expect(page.getByTestId("verdict-banner")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("skip-playback-btn")).toHaveCount(0);
+    await expect(page.getByTestId("replay-canvas")).toBeVisible();
+  });
+
+  test("(e) dark theme passes axe-core accessibility check with zero serious violations and captures screenshots", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("release-select")).toBeVisible({ timeout: 25_000 });
+    await page.getByTestId("release-select").selectOption("release/r11-lowgrip-trigger-floor");
+    await page.getByTestId("run-gate-btn").click();
+    const skipBtn = page.getByTestId("skip-playback-btn");
+    if (await skipBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await skipBtn.click();
+    }
+    await expect(page.getByTestId("verdict-banner")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("replay-canvas")).toBeVisible();
+
+    const screensDir = path.resolve("docs/assets/screens");
+    fs.mkdirSync(screensDir, { recursive: true });
+
+    // Light theme 1280x720 screenshot
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.screenshot({ path: path.join(screensDir, "gate-1280x720.png"), fullPage: true });
+
+    // Switch to dark theme and run axe-core audit
+    const themeBtn = page.getByTestId("theme-toggle");
+    const themeAttr = await page.locator("html").getAttribute("data-theme");
+    if (themeAttr !== "dark") {
+      await themeBtn.click();
+    }
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.screenshot({ path: path.join(screensDir, "gate-dark-1920x1080.png"), fullPage: true });
+
+    const axeResults = await new AxeBuilder({ page }).analyze();
+    const seriousOrCritical = axeResults.violations.filter(
+      (v) => v.impact === "serious" || v.impact === "critical",
+    );
+    expect(seriousOrCritical).toEqual([]);
+  });
+});
