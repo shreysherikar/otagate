@@ -112,6 +112,8 @@ def write_evidence_pack(
     corpus_hash: str,
     config_paths: dict[str, Path],
     oracle_thresholds: dict[str, float],
+    pr_base_sha: str | None = None,
+    pr_head_sha: str | None = None,
 ) -> None:
     """Generate and write complete self-contained evidence pack."""
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -205,7 +207,7 @@ def write_evidence_pack(
                 json.dump(shrunk_res.to_dict(), f, indent=2)
 
     # 6. provenance.json
-    provenance_data = {
+    provenance_data: dict[str, Any] = {
         "otagate_version": "0.1.0",
         "python_version": sys.version,
         "numpy_version": np.__version__,
@@ -217,6 +219,10 @@ def write_evidence_pack(
         "corpus_hash": corpus_hash,
         "config_hashes": {name: compute_file_hash(p) for name, p in config_paths.items()},
     }
+    if pr_base_sha:
+        provenance_data["pr_base_sha"] = pr_base_sha
+    if pr_head_sha:
+        provenance_data["pr_head_sha"] = pr_head_sha
     with open(evidence_dir / "provenance.json", "w", encoding="utf-8") as f:
         json.dump(provenance_data, f, indent=2)
 

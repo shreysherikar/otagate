@@ -313,3 +313,84 @@ def test_cli_gate_github_markdown_never_claims_safe_and_handles_go_nogo(tmp_path
                 "| Requirement | Criticality | Distance | Via Block | Contribution |" in res.output
             )
             assert "otagate replay" in res.output
+
+
+def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
+    """CI provenance flags record PR SHAs and replay resolves absent merge SHAs via pr_head_sha."""
+    import subprocess
+
+    from otagate.gate.replay import replay
+
+    dev_sha = subprocess.check_output(
+        ["git", "rev-parse", "develop"], cwd=str(REPO_ROOT), text=True
+    ).strip()
+    pr_head_sha = subprocess.check_output(
+        ["git", "rev-parse", "release/r11-lowgrip-trigger-floor"], cwd=str(REPO_ROOT), text=True
+    ).strip()
+    tree_sha = (
+        subprocess.check_output(
+            ["git", "merge-tree", "--write-tree", dev_sha, pr_head_sha],
+            cwd=str(REPO_ROOT),
+            text=True,
+        )
+        .strip()
+        .splitlines()[0]
+    )
+    merge_sha = subprocess.check_output(
+        [
+            "git",
+            "commit-tree",
+            tree_sha,
+            "-p",
+            dev_sha,
+            "-p",
+            pr_head_sha,
+            "-m",
+            "test-temp-merge",
+        ],
+        cwd=str(REPO_ROOT),
+        text=True,
+    ).strip()
+
+    ev_dir = tmp_path / "evidence"
+    res = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            dev_sha,
+            "--head",
+            merge_sha,
+            "--pr-base-sha",
+            dev_sha,
+            "--pr-head-sha",
+            pr_head_sha,
+            "--evidence-dir",
+            str(ev_dir),
+            "--repo",
+            str(REPO_ROOT),
+        ],
+    )
+    assert res.exit_code == 1, res.output
+
+    ev_dirs = [p for p in ev_dir.iterdir() if p.is_dir()]
+    assert len(ev_dirs) == 1
+    pack_dir = ev_dirs[0]
+
+    prov = json.loads((pack_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["base_sha"] == dev_sha
+    assert prov["head_sha"] == merge_sha
+    assert prov["pr_base_sha"] == dev_sha
+    assert prov["pr_head_sha"] == pr_head_sha
+
+    # 1. Direct replay against merge commit SHA succeeds
+    rep_direct = replay(pack_dir, repo_root=REPO_ROOT)
+    assert rep_direct.success is True
+    assert rep_direct.status == "REPRODUCED"
+
+    # 2. Simulate absent temporary GitHub merge SHA -> replay falls back via pr_head_sha + merge-tree
+    prov["head_sha"] = "0" * 40
+    (pack_dir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
+    rep_fallback = replay(pack_dir, repo_root=REPO_ROOT)
+    assert rep_fallback.success is True
+    assert rep_fallback.status == "REPRODUCED"

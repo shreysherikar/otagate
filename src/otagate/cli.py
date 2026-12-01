@@ -290,6 +290,14 @@ def gate(
     repo: Annotated[
         Path | None, typer.Option("--repo", help="Git repository root directory.")
     ] = None,
+    pr_base_sha: Annotated[
+        str | None,
+        typer.Option("--pr-base-sha", help="Pull request base commit SHA for CI provenance."),
+    ] = None,
+    pr_head_sha: Annotated[
+        str | None,
+        typer.Option("--pr-head-sha", help="Pull request head commit SHA for CI provenance."),
+    ] = None,
 ) -> None:
     """Run the OTA-Gate verification pipeline between BASE and HEAD."""
     if fmt not in ("text", "json", "github"):
@@ -338,10 +346,18 @@ def gate(
             ev_out_path.parent.mkdir(parents=True, exist_ok=True)
             events_fh = stack.enter_context(open(ev_out_path, "w", encoding="utf-8"))
 
+        resolved_pr_base = pr_base_sha or os.environ.get("OTAGATE_PR_BASE_SHA") or None
+        resolved_pr_head = pr_head_sha or os.environ.get("OTAGATE_PR_HEAD_SHA") or None
         try:
             gate_obj = Gate(repo=repo_root, corpus_path=corpus_path, cfg=cfg, corpus=loaded_corpus)
             for evt in gate_obj.run(
-                base_ref_resolved, head_ref_resolved, seed=seed, budget=budget, full=full
+                base_ref_resolved,
+                head_ref_resolved,
+                seed=seed,
+                budget=budget,
+                full=full,
+                pr_base_sha=resolved_pr_base,
+                pr_head_sha=resolved_pr_head,
             ):
                 if stream_to_stdout:
                     sys.stdout.write(evt.model_dump_json() + "\n")

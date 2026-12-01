@@ -121,6 +121,8 @@ class Gate:
         full: bool = False,
         pace_ms: int = 0,
         gate_run_id: str | None = None,
+        pr_base_sha: str | None = None,
+        pr_head_sha: str | None = None,
     ) -> Iterator[GateEvent]:
         """Execute the gate pipeline from diff to verdict, emitting structured events.
 
@@ -155,6 +157,8 @@ class Gate:
                 full=full,
                 pace_ms=pace_ms,
                 gate_run_id=gate_run_id,
+                pr_base_sha=pr_base_sha,
+                pr_head_sha=pr_head_sha,
             )
 
     def _run_pipeline(
@@ -166,6 +170,8 @@ class Gate:
         full: bool,
         pace_ms: int,
         gate_run_id: str | None = None,
+        pr_base_sha: str | None = None,
+        pr_head_sha: str | None = None,
     ) -> Iterator[GateEvent]:
         run_id = gate_run_id if gate_run_id is not None else uuid.uuid4().hex[:12]
         gate_run_id = run_id
@@ -215,7 +221,12 @@ class Gate:
 
         diff_files: list[DiffFile] = []
         for f in cf:
-            touched = [b for b in map_res.blocks if "controller" in f.path]
+            norm_path = f.path.replace("\\", "/")
+            touched = (
+                sorted(map_res.blocks)
+                if norm_path in ("firmware/aeb/controller.py", "controller.py")
+                else []
+            )
             diff_files.append(
                 DiffFile(
                     path=f.path,
@@ -520,6 +531,8 @@ class Gate:
             corpus_hash=compute_file_hash(self.corpus_path),
             config_paths=config_paths,
             oracle_thresholds=oracle_thresholds,
+            pr_base_sha=pr_base_sha,
+            pr_head_sha=pr_head_sha,
         )
 
         yield CoverageEvent(

@@ -32,7 +32,7 @@ class ReplayResult:
 
 
 def get_git_content_by_sha(repo_root: Path, sha: str, file_path: str) -> str:
-    """Extract file content from git at a given commit SHA."""
+    """Extract file content from git at a given commit or tree SHA."""
     cmd = ["git", "show", f"{sha}:{file_path}"]
     res = subprocess.run(
         cmd,
@@ -42,6 +42,31 @@ def get_git_content_by_sha(repo_root: Path, sha: str, file_path: str) -> str:
         check=True,
     )
     return res.stdout
+
+
+def _resolve_head_controller_source(
+    repo_root: Path,
+    prov: dict[str, Any],
+    file_path: str = "firmware/aeb/controller.py",
+) -> str:
+    """Resolve candidate controller source from head_sha or CI PR provenance fallback."""
+    head_sha = str(prov["head_sha"])
+    try:
+        return get_git_content_by_sha(repo_root, head_sha, file_path)
+    except subprocess.CalledProcessError:
+        pr_head_sha = prov.get("pr_head_sha")
+        if not pr_head_sha:
+            raise
+        merge_base_parent = str(prov.get("pr_base_sha") or prov["base_sha"])
+        merge_proc = subprocess.run(
+            ["git", "merge-tree", "--write-tree", merge_base_parent, str(pr_head_sha)],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tree_sha = merge_proc.stdout.strip().splitlines()[0]
+        return get_git_content_by_sha(repo_root, tree_sha, file_path)
 
 
 def replay(
@@ -85,7 +110,6 @@ def replay(
         prov = json.load(f)
 
     base_sha = prov["base_sha"]
-    head_sha = prov["head_sha"]
 
     ce_dir = ev_path / "counterexamples" / str(counterexample_index)
     scenario_path = ce_dir / "scenario.json"
@@ -114,10 +138,10 @@ def replay(
         p_drop=float(scen_dict["p_drop"]),
     )
 
-    # Rebuild engines from stored commit SHAs
+    # Rebuild engines from stored commit SHAs (with CI PR merge-tree fallback if needed)
     cache_dir = repo_root / ".otagate_cache" / "engines"
     base_src = get_git_content_by_sha(repo_root, base_sha, "firmware/aeb/controller.py")
-    head_src = get_git_content_by_sha(repo_root, head_sha, "firmware/aeb/controller.py")
+    head_src = _resolve_head_controller_source(repo_root, prov, "firmware/aeb/controller.py")
 
     engine_base = build_engine(base_src, cache_dir)
     engine_cand = build_engine(head_src, cache_dir)
