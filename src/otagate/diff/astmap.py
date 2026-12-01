@@ -67,9 +67,8 @@ class ControllerASTMapper:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         constants[target.id] = node.lineno
-            elif isinstance(node, ast.AnnAssign):
-                if isinstance(node.target, ast.Name):
-                    constants[node.target.id] = node.lineno
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                constants[node.target.id] = node.lineno
 
         return functions, constants
 
