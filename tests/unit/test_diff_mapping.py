@@ -233,9 +233,11 @@ def test_non_firmware_files_do_not_affect_blocks_or_risk(mapper, impact_graph, t
     non_fw_changes = [
         FileChange("src/otagate/cli.py", 10, 2, [(1, 10)], [(1, 2)]),
         FileChange("tests/unit/test_cli.py", 25, 0, [(1, 25)], []),
+        FileChange("web/src/App.tsx", 3, 1, [(1, 3)], [(1, 1)]),
         FileChange(".github/workflows/ota-gate.yml", 5, 1, [(1, 5)], [(1, 1)]),
         FileChange("scripts/run_ci_locally.py", 12, 0, [(1, 12)], []),
-        FileChange("web/src/App.tsx", 3, 1, [(1, 3)], [(1, 1)]),
+        FileChange("docs/adr/0003-ci-gate-architecture.md", 8, 0, [(1, 8)], []),
+        FileChange("docs/reference.txt", 4, 1, [(1, 4)], [(1, 1)]),
     ]
     res_only_outside = mapper.map_changes(non_fw_changes, {}, {})
     assert res_only_outside.blocks == set()
@@ -277,16 +279,55 @@ def test_non_firmware_files_do_not_affect_blocks_or_risk(mapper, impact_graph, t
     assert risk_combined.tier == 1
     assert risk_combined.budget == 100
 
-    # Unknown file inside firmware/ still triggers fail-safe unmapped escalation
-    unknown_fw = [FileChange("firmware/aeb/experimental_filter.py", 10, 0, [(1, 10)], [])]
-    res_unknown_fw = mapper.map_changes(unknown_fw, {}, {})
-    assert res_unknown_fw.unmapped is True
-    risk_unknown_fw = risk(
-        res_unknown_fw.blocks,
+
+def test_unknown_firmware_files_escalate_as_unmapped(mapper, impact_graph, tier_config):
+    """Modified or added files under firmware/ outside controller.py and non_safety_globs escalate risk."""
+    for fw_path, old_src, new_src in [
+        ("firmware/aeb/new_module.py", "", "def helper(x):\n    return x\n"),
+        ("firmware/aeb/__init__.py", "", "OVERRIDE_BRAKE = 0.5\n"),
+    ]:
+        fc = [FileChange(fw_path, 2, 0, [(1, 2)], [])]
+        res_map = mapper.map_changes(fc, {fw_path: old_src}, {fw_path: new_src})
+        assert res_map.unmapped is True
+        assert res_map.is_non_functional is False
+        assert fw_path in (res_map.warning or "")
+
+        res_risk = risk(
+            res_map.blocks,
+            impact_graph,
+            tier_config,
+            unmapped=res_map.unmapped,
+            is_non_functional=res_map.is_non_functional,
+            warning=res_map.warning,
+        )
+        assert res_risk.unmapped is True
+        assert res_risk.tier == 2
+        assert res_risk.budget == 500
+        assert res_risk.score == 9.0
+
+    # Combined with a Tier-1 controller edit -> unmapped firmware file still forces Tier 2
+    combined_fw = [
+        FileChange("firmware/aeb/controller.py", 1, 1, [(1, 1)], [(1, 1)]),
+        FileChange("firmware/aeb/__init__.py", 1, 0, [(1, 1)], []),
+    ]
+    res_comb = mapper.map_changes(
+        combined_fw,
+        {"firmware/aeb/controller.py": "A_BRAKE = 9.0\n", "firmware/aeb/__init__.py": ""},
+        {
+            "firmware/aeb/controller.py": "A_BRAKE = 3.5\n",
+            "firmware/aeb/__init__.py": "FLAG = 1\n",
+        },
+    )
+    assert res_comb.blocks == {"brake_actuation"}
+    assert res_comb.unmapped is True
+    risk_comb = risk(
+        res_comb.blocks,
         impact_graph,
         tier_config,
-        unmapped=res_unknown_fw.unmapped,
-        is_non_functional=res_unknown_fw.is_non_functional,
+        unmapped=res_comb.unmapped,
+        is_non_functional=res_comb.is_non_functional,
+        warning=res_comb.warning,
     )
-    assert risk_unknown_fw.tier == 2
-    assert risk_unknown_fw.budget == 500
+    assert risk_comb.tier == 2
+    assert risk_comb.budget == 500
+    assert risk_comb.score == 9.0
