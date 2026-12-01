@@ -10,6 +10,7 @@ codes and PR comment invariants.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -49,12 +50,14 @@ def _run(
     cmd: list[str],
     *,
     cwd: Path = REPO_ROOT,
+    env: dict[str, str] | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Execute a command and return its completed process."""
     return subprocess.run(
         cmd,
         cwd=cwd,
+        env=env,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -191,9 +194,20 @@ def create_temp_merge_commits(otagate_branches: list[str]) -> dict[str, tuple[st
                 f"Simulated PR merge conflict for {branch} into HEAD:\n{mt.stdout}\n{mt.stderr}"
             )
         tree_sha = mt.stdout.strip().splitlines()[0]
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "OTA-Gate CI Runner",
+            "GIT_AUTHOR_EMAIL": "otagate-ci@example.invalid",
+            "GIT_COMMITTER_NAME": "OTA-Gate CI Runner",
+            "GIT_COMMITTER_EMAIL": "otagate-ci@example.invalid",
+        }
         mc_proc = _run(
             [
                 "git",
+                "-c",
+                "user.name=OTA-Gate CI Runner",
+                "-c",
+                "user.email=otagate-ci@example.invalid",
                 "commit-tree",
                 tree_sha,
                 "-p",
@@ -202,7 +216,8 @@ def create_temp_merge_commits(otagate_branches: list[str]) -> dict[str, tuple[st
                 pr_head_sha,
                 "-m",
                 f"ci-sim: merge {branch} into HEAD",
-            ]
+            ],
+            env=git_env,
         )
         merge_commit_sha = mc_proc.stdout.strip()
         merges[branch] = (dev_sha, pr_head_sha, merge_commit_sha)

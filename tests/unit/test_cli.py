@@ -317,9 +317,18 @@ def test_cli_gate_github_markdown_never_claims_safe_and_handles_go_nogo(tmp_path
 
 def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
     """CI provenance flags record PR SHAs and replay resolves absent merge SHAs via pr_head_sha."""
+    import os
     import subprocess
 
     from otagate.gate.replay import replay
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
 
     dev_sha = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), text=True
@@ -339,6 +348,10 @@ def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
     merge_sha = subprocess.check_output(
         [
             "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
             "commit-tree",
             tree_sha,
             "-p",
@@ -349,6 +362,7 @@ def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
             "test-temp-merge",
         ],
         cwd=str(REPO_ROOT),
+        env=git_env,
         text=True,
     ).strip()
 

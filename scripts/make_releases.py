@@ -6,6 +6,7 @@ Idempotent: deletes and recreates branches if they already exist.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -17,9 +18,22 @@ STRINGS_REL_PATH = "firmware/hmi/strings.py"
 
 def run_git(args: list[str], check: bool = True) -> str:
     """Run a git command in the repository root and return stripped stdout."""
+    git_env = os.environ.copy()
+    git_env.setdefault("GIT_AUTHOR_NAME", "OTA-Gate Release Generator")
+    git_env.setdefault("GIT_AUTHOR_EMAIL", "otagate-releases@example.invalid")
+    git_env.setdefault("GIT_COMMITTER_NAME", "OTA-Gate Release Generator")
+    git_env.setdefault("GIT_COMMITTER_EMAIL", "otagate-releases@example.invalid")
     res = subprocess.run(
-        ["git", *args],
+        [
+            "git",
+            "-c",
+            f"user.name={git_env['GIT_AUTHOR_NAME']}",
+            "-c",
+            f"user.email={git_env['GIT_AUTHOR_EMAIL']}",
+            *args,
+        ],
         cwd=str(REPO_ROOT),
+        env=git_env,
         capture_output=True,
         text=True,
         check=check,
