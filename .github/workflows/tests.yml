@@ -1,0 +1,78 @@
+name: tests
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-tests:
+    name: lint-unit-integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and dev tools
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Run ruff lint and format checks
+        run: ruff check src tests && ruff format --check src tests
+
+      - name: Run mypy type checks
+        run: mypy src tests
+
+      - name: Run unit, golden, and integration tests
+        run: pytest -q --ignore=tests/integration/test_experiment_repro.py
+
+  web-and-e2e:
+    name: web-build-and-e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install OTA-Gate package
+        run: python -m pip install --upgrade pip && pip install -e .
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies and build bundle
+        run: cd web && npm ci && npm run build
+
+      - name: Install Playwright Chromium browser
+        run: cd web && npx playwright install chrome || npx playwright install chromium
+
+      - name: Run Playwright end-to-end suite
+        run: cd web && npm run test:e2e
