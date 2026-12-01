@@ -23,6 +23,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch release branches and baseline tag locally
+        run: |
+          git fetch origin '+refs/heads/release/*:refs/heads/release/*'
+          git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
+
       - name: Set up Python environment
         uses: actions/setup-python@v5
         with:
@@ -50,6 +55,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch release branches and baseline tag locally
+        run: |
+          git fetch origin '+refs/heads/release/*:refs/heads/release/*'
+          git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
 
       - name: Set up Python environment
         uses: actions/setup-python@v5
@@ -85,6 +95,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch release branches and baseline tag locally
+        run: |
+          git fetch origin '+refs/heads/release/*:refs/heads/release/*'
+          git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
 
       - name: Set up Python environment
         uses: actions/setup-python@v5

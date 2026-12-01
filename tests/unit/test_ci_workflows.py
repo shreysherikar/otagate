@@ -75,6 +75,16 @@ def test_tests_workflow_schema_and_suites() -> None:
     assert "experiment-repro" in jobs
     assert "web-and-e2e" in jobs
 
+    # Verify release/* branch & baseline tag hydration in every job
+    assert "'+refs/heads/release/*:refs/heads/release/*'" in raw_text
+    assert "refs/tags/baseline:refs/tags/baseline" in raw_text
+    for job_name in ("lint-and-tests", "experiment-repro", "web-and-e2e"):
+        job_cmds = jobs[job_name]["steps"]
+        assert any(
+            "'+refs/heads/release/*:refs/heads/release/*'" in str(c.get("run", ""))
+            for c in job_cmds
+        ), f"tests.yml job {job_name} missing local release/* fetch"
+
     for required in (
         "ruff check",
         "ruff format --check",
@@ -86,9 +96,27 @@ def test_tests_workflow_schema_and_suites() -> None:
         assert required in raw_text
 
 
+def test_get_git_file_content_missing_ref_raises_actionable_error() -> None:
+    """Missing git ref error clearly identifies the ref and local fetch fix."""
+    import pytest
+
+    from otagate.experiments.runner import get_git_file_content
+
+    missing_ref = "release/nonexistent-ci-check-branch"
+    with pytest.raises(RuntimeError) as exc_info:
+        get_git_file_content(REPO_ROOT, missing_ref, "firmware/aeb/controller.py")
+    msg = str(exc_info.value)
+    assert missing_ref in msg
+    assert "'+refs/heads/release/*:refs/heads/release/*'" in msg
+    assert "baseline" in msg
+
+
 def test_ci_artifacts_and_scripts_present() -> None:
     """Architecture ADR, demo PR docs/script, and local CI runner exist cleanly."""
     assert (REPO_ROOT / "docs" / "adr" / "0003-ci-gate-architecture.md").is_file()
     assert (REPO_ROOT / "scripts" / "make_demo_prs.md").is_file()
     assert (REPO_ROOT / "scripts" / "open_demo_prs.sh").is_file()
     assert (REPO_ROOT / "scripts" / "run_ci_locally.py").is_file()
+    assert "'+refs/heads/release/*:refs/heads/release/*'" in (
+        WORKFLOWS_DIR / "ota-gate.yml"
+    ).read_text(encoding="utf-8")

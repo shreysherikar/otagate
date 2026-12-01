@@ -116,6 +116,8 @@ def validate_workflows() -> None:
 
     for required_fragment in (
         "fetch-depth: 0",
+        "'+refs/heads/release/*:refs/heads/release/*'",
+        "refs/tags/baseline:refs/tags/baseline",
         "runner.os",
         "cache_meta.outputs.py",
         "cache_meta.outputs.numba",
@@ -146,6 +148,8 @@ def validate_workflows() -> None:
             raise AssertionError(f"tests.yml missing job or commands: {job_name}")
 
     for required_fragment in (
+        "'+refs/heads/release/*:refs/heads/release/*'",
+        "refs/tags/baseline:refs/tags/baseline",
         "ruff check",
         "ruff format --check",
         "mypy src tests",
