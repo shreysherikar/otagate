@@ -13,7 +13,18 @@ export type ImpactGraphEdge = components["schemas"]["ImpactGraphEdge"];
 export type EvidenceMetadataResponse = components["schemas"]["EvidenceMetadataResponse"];
 export type ShrunkScenarioResponse = components["schemas"]["ShrunkScenarioResponse"];
 export type ExperimentSummaryResponse = components["schemas"]["ExperimentSummaryResponse"];
+export type ExperimentSummaryRow = components["schemas"]["ExperimentSummaryRow"];
 export type StatusResponse = components["schemas"]["StatusResponse"];
+
+export type RaceFaultInfo = components["schemas"]["RaceFaultInfo"];
+export type RaceStartRequest = components["schemas"]["RaceStartRequest"];
+export type RaceStartResponse = components["schemas"]["RaceStartResponse"];
+export type RaceTickEvent = components["schemas"]["RaceTickEvent"];
+export type RaceSummaryEvent = components["schemas"]["RaceSummaryEvent"];
+export type RaceEvent = RaceTickEvent | RaceSummaryEvent;
+export type RaceBatchRequest = components["schemas"]["RaceBatchRequest"];
+export type RaceBatchResponse = components["schemas"]["RaceBatchResponse"];
+export type CoverageComparisonResponse = components["schemas"]["CoverageComparisonResponse"];
 
 export type GateStartedEvent = components["schemas"]["GateStartedEvent"];
 export type StageEvent = components["schemas"]["StageEvent"];

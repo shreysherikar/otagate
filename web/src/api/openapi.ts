@@ -225,6 +225,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/experiments/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Race Faults */
+        get: operations["get_race_faults_api_experiments_faults_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/race": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Strategy Race */
+        post: operations["start_strategy_race_api_experiments_race_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/race/{race_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream Race Events */
+        get: operations["stream_race_events_api_experiments_race__race_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/race/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Race Batch */
+        post: operations["execute_race_batch_api_experiments_race_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/experiments/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Experiment Coverage */
+        get: operations["get_experiment_coverage_api_experiments_coverage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -274,6 +359,23 @@ export interface components {
             sha256: string;
             /** Modified At */
             modified_at: string;
+        };
+        /**
+         * CoverageComparisonResponse
+         * @description Measured scenario distribution comparison between random sampling and ours.
+         */
+        CoverageComparisonResponse: {
+            /** Methods */
+            methods: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /**
+             * Simulator Label
+             * @default Simulated: kinematic AEB model (not CARLA)
+             */
+            simulator_label: string;
         };
         /**
          * CoverageDict
@@ -653,6 +755,207 @@ export interface components {
              * @default Weights and thresholds are placeholders for a real hazard analysis.
              */
             assumptions_note: string;
+        };
+        /**
+         * RaceBatchRequest
+         * @description Request payload for repeated multi-seed race execution.
+         */
+        RaceBatchRequest: {
+            /**
+             * Fault Id
+             * @default 11
+             */
+            fault_id: number;
+            /**
+             * Methods
+             * @default [
+             *       "random",
+             *       "ours"
+             *     ]
+             */
+            methods: [
+                string,
+                string
+            ];
+            /**
+             * Budget
+             * @default 500
+             */
+            budget: number;
+            /**
+             * N Seeds
+             * @default 40
+             */
+            n_seeds: number;
+            /**
+             * Seed Start
+             * @default 3000
+             */
+            seed_start: number;
+        };
+        /**
+         * RaceBatchResponse
+         * @description Distribution of detection counts across multiple seeds.
+         */
+        RaceBatchResponse: {
+            /** Fault Id */
+            fault_id: number;
+            /** Methods */
+            methods: string[];
+            /** Budget */
+            budget: number;
+            /** N Seeds */
+            n_seeds: number;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Results */
+            results: components["schemas"]["RaceBatchSeedResult"][];
+            /** Caught Rate */
+            caught_rate: {
+                [key: string]: number;
+            };
+            /** Median Runs */
+            median_runs: {
+                [key: string]: number | null;
+            };
+            /**
+             * Simulator Label
+             * @default Simulated: kinematic AEB model (not CARLA)
+             */
+            simulator_label: string;
+        };
+        /**
+         * RaceBatchSeedResult
+         * @description Per-seed first-detection counts from a batch race.
+         */
+        RaceBatchSeedResult: {
+            /** Seed */
+            seed: number;
+            /** First */
+            first: {
+                [key: string]: number | null;
+            };
+        };
+        /**
+         * RaceFaultInfo
+         * @description Selectable fault metadata for lockstep strategy racing.
+         */
+        RaceFaultInfo: {
+            /** Fault Id */
+            fault_id: number;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /** Block */
+            block: string;
+            /** Rare */
+            rare: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hand" | "auto";
+            /** Screen Rate */
+            screen_rate?: number | null;
+        };
+        /**
+         * RaceStartRequest
+         * @description Payload to start a lockstep race between two scenario strategies.
+         */
+        RaceStartRequest: {
+            /**
+             * Fault Id
+             * @default 11
+             */
+            fault_id: number;
+            /**
+             * Methods
+             * @default [
+             *       "random",
+             *       "ours"
+             *     ]
+             */
+            methods: [
+                string,
+                string
+            ];
+            /**
+             * Budget
+             * @default 500
+             */
+            budget: number;
+            /**
+             * Seeds
+             * @default [
+             *       3000,
+             *       3000
+             *     ]
+             */
+            seeds: [
+                number,
+                number
+            ];
+        };
+        /**
+         * RaceStartResponse
+         * @description Identifier and status of a newly started strategy race.
+         */
+        RaceStartResponse: {
+            /** Race Id */
+            race_id: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * RaceSummaryEvent
+         * @description Final completion summary of a lockstep race.
+         */
+        RaceSummaryEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "race_summary";
+            /** Fault Id */
+            fault_id: number;
+            /** Methods */
+            methods: string[];
+            /** Budget */
+            budget: number;
+            /** Seeds */
+            seeds: number[];
+            /** First */
+            first: {
+                [key: string]: number | null;
+            };
+            /** Runs Used */
+            runs_used: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * RaceTickEvent
+         * @description Single lockstep trial outcome emitted by a strategy lane.
+         */
+        RaceTickEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "race_tick";
+            /** Index */
+            index: number;
+            /** Method */
+            method: string;
+            /** Caught */
+            caught: boolean;
+            /** Source */
+            source: string;
+            /** Req01 */
+            req01: boolean;
+            /** Req02 */
+            req02: boolean;
         };
         /**
          * ReachableRequirement
@@ -1332,6 +1635,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExperimentSummaryResponse"];
+                };
+            };
+        };
+    };
+    get_race_faults_api_experiments_faults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RaceFaultInfo"][];
+                };
+            };
+        };
+    };
+    start_strategy_race_api_experiments_race_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaceStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RaceStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_race_events_api_experiments_race__race_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                race_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RaceTickEvent"] | components["schemas"]["RaceSummaryEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_race_batch_api_experiments_race_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaceBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RaceBatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_experiment_coverage_api_experiments_coverage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverageComparisonResponse"];
                 };
             };
         };

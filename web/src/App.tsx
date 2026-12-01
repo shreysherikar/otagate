@@ -202,7 +202,7 @@ export function App() {
                 onNavigateStatus={() => navigate("status")}
               />
             )}
-            {route === "proof" && <ProofPage />}
+            {route === "proof" && <ProofPage reducedMotion={reducedMotion} />}
             {route === "pipeline" && <PipelinePage />}
             {route === "status" && <StatusPage />}
           </>

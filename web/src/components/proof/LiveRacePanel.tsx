@@ -1,0 +1,648 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { fetchRaceFaults, runRaceBatch, startRace } from "../../api/client";
+import type { RaceBatchResponse, RaceFaultInfo, RaceSummaryEvent, RaceTickEvent } from "../../api/types";
+
+interface LiveRacePanelProps {
+  reducedMotion: boolean;
+}
+
+interface QueuedRound {
+  index: number;
+  ticks: RaceTickEvent[];
+}
+
+function sourceFill(source: string): string {
+  switch (source) {
+    case "near_miss":
+      return "var(--blue)";
+    case "false_activation":
+      return "var(--amber)";
+    case "fresh":
+      return "var(--green)";
+    default:
+      return "var(--text-muted)";
+  }
+}
+
+interface LaneStripProps {
+  title: string;
+  methodKey: "random" | "ours";
+  ticks: RaceTickEvent[];
+  budget: number;
+  firstHit: number | null | undefined;
+  running: boolean;
+  totalCompleted: number;
+  resultTestId: string;
+}
+
+function LaneStrip({
+  title,
+  methodKey,
+  ticks,
+  budget,
+  firstHit,
+  running,
+  totalCompleted,
+  resultTestId,
+}: LaneStripProps) {
+  const svgW = 1000;
+  const svgH = 28;
+  const cellW = svgW / Math.max(budget, 1);
+
+  const statusText =
+    firstHit !== null && firstHit !== undefined
+      ? `Caught at run #${firstHit}`
+      : running
+        ? `Running (${totalCompleted} / ${budget})...`
+        : totalCompleted > 0
+          ? `Not detected (${totalCompleted} / ${budget})`
+          : `Ready (budget ${budget})`;
+
+  const statusBadge =
+    firstHit !== null && firstHit !== undefined
+      ? "badge badge-green"
+      : totalCompleted >= budget && !running
+        ? "badge badge-red"
+        : "badge badge-neutral";
+
+  return (
+    <div
+      style={{
+        border: "1px solid var(--border)",
+        borderRadius: 6,
+        padding: 12,
+        background: "var(--surface-alt)",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+          marginBottom: 8,
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <strong>{title}</strong>{" "}
+          <span className="mono" style={{ color: "var(--text-muted)" }}>
+            ({methodKey})
+          </span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ color: "var(--text-muted)" }}>Runs until first detection:</span>
+          <span className={`${statusBadge} mono`} data-testid={resultTestId}>
+            {statusText}
+          </span>
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        width="100%"
+        height={svgH}
+        role="img"
+        aria-label={`${title} lockstep strip: ${ticks.length} runs rendered`}
+        style={{
+          display: "block",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: 4,
+        }}
+      >
+        {ticks.map((t) => {
+          const x = (t.index - 1) * cellW;
+          const fill = t.caught ? "var(--red)" : sourceFill(t.source);
+          return (
+            <rect
+              key={`${methodKey}-${t.index}`}
+              x={x}
+              y={t.caught ? 2 : 6}
+              width={Math.max(cellW - 0.3, 1.5)}
+              height={t.caught ? svgH - 4 : svgH - 12}
+              fill={fill}
+              rx={0.5}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function BatchStripPlot({ batch }: { batch: RaceBatchResponse }) {
+  const w = 780;
+  const h = 155;
+  const padL = 175;
+  const padR = 95;
+  const padT = 22;
+  const padB = 28;
+  const plotW = w - padL - padR;
+  const missX = w - padR + 48;
+
+  const toX = (val: number | null) =>
+    val === null ? missX : padL + (Math.min(val, batch.budget) / batch.budget) * plotW;
+
+  const lanes: Array<{ key: string; label: string; y: number; color: string }> = [
+    { key: "random", label: "Random sampling", y: padT + 28, color: "var(--amber)" },
+    { key: "ours", label: "OTA-Gate near-miss", y: padT + 80, color: "var(--blue)" },
+  ];
+
+  return (
+    <div style={{ marginTop: 14 }}>
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        width="100%"
+        role="img"
+        aria-label={`Strip plot of runs until detection across ${batch.n_seeds} seeds`}
+        data-testid="batch-strip-plot"
+        style={{
+          background: "var(--surface-alt)",
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+        }}
+      >
+        {/* Axis ticks */}
+        {[0, 100, 200, 300, 400, 500]
+          .filter((v) => v <= batch.budget)
+          .map((tickVal) => {
+            const tx = padL + (tickVal / batch.budget) * plotW;
+            return (
+              <g key={tickVal}>
+                <line
+                  x1={tx}
+                  y1={padT}
+                  x2={tx}
+                  y2={h - padB}
+                  stroke="var(--border)"
+                  strokeDasharray="2 3"
+                />
+                <text x={tx} y={h - 8} fontSize="11" textAnchor="middle" fill="var(--text-muted)">
+                  {tickVal}
+                </text>
+              </g>
+            );
+          })}
+
+        <line x1={missX - 24} y1={padT} x2={missX - 24} y2={h - padB} stroke="var(--border)" />
+        <text x={missX} y={padT - 6} fontSize="11" textAnchor="middle" fill="var(--text-muted)">
+          Not caught
+        </text>
+        <text
+          x={padL + plotW / 2}
+          y={h - 8}
+          fontSize="11"
+          textAnchor="middle"
+          fill="var(--text-muted)"
+        />
+
+        {lanes.map((lane) => {
+          const med = batch.median_runs[lane.key];
+          return (
+            <g key={lane.key}>
+              <text
+                x={12}
+                y={lane.y + 4}
+                fontSize="12"
+                fontWeight="700"
+                fill="var(--text)"
+              >
+                {lane.label}
+              </text>
+              <line x1={padL} y1={lane.y} x2={padL + plotW} y2={lane.y} stroke="var(--border)" />
+              {med !== null && med !== undefined && (
+                <line
+                  x1={toX(med)}
+                  y1={lane.y - 16}
+                  x2={toX(med)}
+                  y2={lane.y + 16}
+                  stroke={lane.color}
+                  strokeWidth="2.5"
+                />
+              )}
+              {batch.results.map((r, idx) => {
+                const hit = r.first[lane.key] ?? null;
+                const jitter = ((idx % 7) - 3) * 3.2;
+                const cx = toX(hit) + (hit === null ? ((idx % 5) - 2) * 3 : 0);
+                return (
+                  <circle
+                    key={`${lane.key}-${r.seed}`}
+                    cx={cx}
+                    cy={lane.y + jitter}
+                    r={3.5}
+                    fill={hit === null ? "var(--red)" : lane.color}
+                    fillOpacity={0.82}
+                  >
+                    <title>
+                      seed {r.seed}: {hit === null ? `missed within ${batch.budget}` : `run ${hit}`}
+                    </title>
+                  </circle>
+                );
+              })}
+            </g>
+          );
+        })}
+      </svg>
+
+      <div
+        style={{
+          display: "flex",
+          gap: 16,
+          flexWrap: "wrap",
+          marginTop: 8,
+          color: "var(--text-muted)",
+        }}
+      >
+        <span>
+          <strong>Random sampling:</strong>{" "}
+          {((batch.caught_rate.random ?? 0) * 100).toFixed(1)}% caught (median{" "}
+          {batch.median_runs.random !== null && batch.median_runs.random !== undefined
+            ? `${batch.median_runs.random} runs`
+            : "n/a"}
+          )
+        </span>
+        <span>
+          <strong>OTA-Gate near-miss replay:</strong>{" "}
+          {((batch.caught_rate.ours ?? 0) * 100).toFixed(1)}% caught (median{" "}
+          {batch.median_runs.ours !== null && batch.median_runs.ours !== undefined
+            ? `${batch.median_runs.ours} runs`
+            : "n/a"}
+          )
+        </span>
+        <span>Computed in {(batch.elapsed_ms / 1000).toFixed(2)} s across {batch.n_seeds} seeds</span>
+      </div>
+    </div>
+  );
+}
+
+export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
+  const [faults, setFaults] = useState<RaceFaultInfo[]>([]);
+  const [faultId, setFaultId] = useState<number>(11);
+  const [seed, setSeed] = useState<number>(3000);
+  const [paceMs, setPaceMs] = useState<number>(12);
+
+  const [randomTicks, setRandomTicks] = useState<RaceTickEvent[]>([]);
+  const [oursTicks, setOursTicks] = useState<RaceTickEvent[]>([]);
+  const [summary, setSummary] = useState<RaceSummaryEvent | null>(null);
+  const [racing, setRacing] = useState(false);
+  const [raceError, setRaceError] = useState<string | null>(null);
+  const [queuedRounds, setQueuedRounds] = useState(0);
+
+  const [batchResult, setBatchResult] = useState<RaceBatchResponse | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  const esRef = useRef<EventSource | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const roundQueueRef = useRef<QueuedRound[]>([]);
+  const pendingByIdxRef = useRef<Map<number, RaceTickEvent[]>>(new Map());
+  const pendingSummaryRef = useRef<RaceSummaryEvent | null>(null);
+  const streamDoneRef = useRef(false);
+  const activeRaceRef = useRef<string | null>(null);
+  const paceRef = useRef(paceMs);
+  const reducedRef = useRef(reducedMotion);
+
+  paceRef.current = paceMs;
+  reducedRef.current = reducedMotion;
+
+  useEffect(() => {
+    let active = true;
+    fetchRaceFaults()
+      .then((list) => {
+        if (active) setFaults(list);
+      })
+      .catch(() => {
+        if (active) setFaults([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const cleanup = useCallback(() => {
+    if (esRef.current !== null) {
+      esRef.current.close();
+      esRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cleanup, [cleanup]);
+
+  const applyRoundTicks = useCallback((ticks: RaceTickEvent[]) => {
+    const rAdds = ticks.filter((t) => t.method === "random");
+    const oAdds = ticks.filter((t) => t.method === "ours");
+    if (rAdds.length > 0) setRandomTicks((prev) => [...prev, ...rAdds]);
+    if (oAdds.length > 0) setOursTicks((prev) => [...prev, ...oAdds]);
+  }, []);
+
+  const drainAll = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const allTicks: RaceTickEvent[] = [];
+    for (const r of roundQueueRef.current.splice(0, roundQueueRef.current.length)) {
+      allTicks.push(...r.ticks);
+    }
+    for (const extra of pendingByIdxRef.current.values()) {
+      allTicks.push(...extra);
+    }
+    pendingByIdxRef.current.clear();
+    if (allTicks.length > 0) applyRoundTicks(allTicks);
+    setQueuedRounds(0);
+    if (streamDoneRef.current && pendingSummaryRef.current) {
+      setSummary(pendingSummaryRef.current);
+      setRacing(false);
+    }
+  }, [applyRoundTicks]);
+
+  const scheduleTick = useCallback(() => {
+    if (timerRef.current !== null) return;
+    const tick = () => {
+      timerRef.current = null;
+      if (reducedRef.current || paceRef.current <= 0) {
+        drainAll();
+        return;
+      }
+      const next = roundQueueRef.current.shift();
+      if (next) {
+        applyRoundTicks(next.ticks);
+      }
+      setQueuedRounds(roundQueueRef.current.length);
+      if (roundQueueRef.current.length > 0) {
+        timerRef.current = window.setTimeout(tick, Math.max(8, paceRef.current));
+      } else if (streamDoneRef.current && pendingSummaryRef.current) {
+        setSummary(pendingSummaryRef.current);
+        setRacing(false);
+      }
+    };
+    timerRef.current = window.setTimeout(tick, Math.max(8, paceRef.current));
+  }, [applyRoundTicks, drainAll]);
+
+  const launchRace = useCallback(
+    async (targetFault: number, targetSeed: number) => {
+      cleanup();
+      roundQueueRef.current = [];
+      pendingByIdxRef.current = new Map();
+      pendingSummaryRef.current = null;
+      streamDoneRef.current = false;
+      setQueuedRounds(0);
+      setRandomTicks([]);
+      setOursTicks([]);
+      setSummary(null);
+      setRaceError(null);
+      setRacing(true);
+
+      let raceId: string;
+      try {
+        const res = await startRace({
+          fault_id: targetFault,
+          methods: ["random", "ours"],
+          budget: 500,
+          seeds: [targetSeed, targetSeed],
+        });
+        raceId = res.race_id;
+      } catch (err) {
+        setRaceError(err instanceof Error ? err.message : "Failed to start race");
+        setRacing(false);
+        return;
+      }
+
+      activeRaceRef.current = raceId;
+      const es = new EventSource(`/api/experiments/race/${encodeURIComponent(raceId)}/events`);
+      esRef.current = es;
+
+      es.onmessage = (msgEvt: MessageEvent<string>) => {
+        if (activeRaceRef.current !== raceId) return;
+        let evt: RaceTickEvent | RaceSummaryEvent;
+        try {
+          evt = JSON.parse(msgEvt.data) as RaceTickEvent | RaceSummaryEvent;
+        } catch {
+          return;
+        }
+
+        if (evt.type === "race_tick") {
+          const list = pendingByIdxRef.current.get(evt.index) ?? [];
+          list.push(evt);
+          pendingByIdxRef.current.set(evt.index, list);
+
+          // Push completed round when pair arrives or on next index
+          const keys = Array.from(pendingByIdxRef.current.keys()).sort((a, b) => a - b);
+          while (keys.length > 1) {
+            const k = keys.shift()!;
+            const group = pendingByIdxRef.current.get(k)!;
+            pendingByIdxRef.current.delete(k);
+            roundQueueRef.current.push({ index: k, ticks: group });
+          }
+          if (reducedRef.current || paceRef.current <= 0) {
+            drainAll();
+          } else if (roundQueueRef.current.length > 0) {
+            setQueuedRounds(roundQueueRef.current.length);
+            scheduleTick();
+          }
+        } else {
+          es.close();
+          if (esRef.current === es) esRef.current = null;
+          streamDoneRef.current = true;
+          pendingSummaryRef.current = evt;
+          const remaining = Array.from(pendingByIdxRef.current.entries()).sort(
+            (a, b) => a[0] - b[0],
+          );
+          for (const [k, group] of remaining) {
+            roundQueueRef.current.push({ index: k, ticks: group });
+          }
+          pendingByIdxRef.current.clear();
+
+          if (reducedRef.current || paceRef.current <= 0 || roundQueueRef.current.length === 0) {
+            drainAll();
+          } else {
+            setQueuedRounds(roundQueueRef.current.length);
+            scheduleTick();
+          }
+        }
+      };
+
+      es.addEventListener("error", () => {
+        if (activeRaceRef.current !== raceId) return;
+        if (es.readyState === EventSource.CLOSED && !streamDoneRef.current) {
+          setRaceError("Race SSE connection closed before completion.");
+          setRacing(false);
+        }
+      });
+    },
+    [cleanup, drainAll, scheduleTick],
+  );
+
+  const handleBatch = async () => {
+    setBatchLoading(true);
+    setBatchError(null);
+    try {
+      const res = await runRaceBatch({
+        fault_id: faultId,
+        methods: ["random", "ours"],
+        budget: 500,
+        n_seeds: 40,
+        seed_start: 3000,
+      });
+      setBatchResult(res);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Batch execution failed");
+    } finally {
+      setBatchLoading(false);
+    }
+  };
+
+  const rareFaults = useMemo(() => faults.filter((f) => f.rare), [faults]);
+  const otherFaults = useMemo(() => faults.filter((f) => !f.rare), [faults]);
+
+  const randomHit =
+    summary?.first.random ?? randomTicks.find((t) => t.caught)?.index ?? null;
+  const oursHit = summary?.first.ours ?? oursTicks.find((t) => t.caught)?.index ?? null;
+
+  return (
+    <section className="card" aria-label="Live strategy race">
+      <div className="card-header">
+        <div>
+          <h2 className="card-title">Live Strategy Race: Random vs OTA-Gate Near-Miss Replay</h2>
+        </div>
+        <span className="badge badge-neutral">Simulated: kinematic AEB model (not CARLA)</span>
+      </div>
+
+      <div className="form-row" style={{ marginBottom: 14 }}>
+        <div className="field" style={{ flex: "1 1 320px" }}>
+          <label htmlFor="race-fault-select">Target Fault Release</label>
+          <select
+            id="race-fault-select"
+            data-testid="race-fault-select"
+            value={faultId}
+            onChange={(e) => {
+              setFaultId(Number.parseInt(e.target.value, 10));
+              setBatchResult(null);
+            }}
+          >
+            {faults.length === 0 ? (
+              <option value={11}>r11: low-grip high-speed trigger floor (rare)</option>
+            ) : (
+              <>
+                <optgroup label="Rare faults (catch rate < 1% or rare hand-made)">
+                  {rareFaults.map((f) => (
+                    <option key={f.fault_id} value={f.fault_id}>
+                      {f.label} ({f.block})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Other benchmark faults">
+                  {otherFaults.map((f) => (
+                    <option key={f.fault_id} value={f.fault_id}>
+                      {f.label} ({f.block})
+                    </option>
+                  ))}
+                </optgroup>
+              </>
+            )}
+          </select>
+        </div>
+
+        <div className="field" style={{ width: 100 }}>
+          <label htmlFor="race-seed">Seed</label>
+          <input
+            id="race-seed"
+            type="number"
+            min={1}
+            value={seed}
+            onChange={(e) => setSeed(Math.max(1, Number.parseInt(e.target.value || "1", 10)))}
+          />
+        </div>
+
+        <div className="field" style={{ width: 150 }}>
+          <label htmlFor="race-pace">Pace ({paceMs} ms)</label>
+          <input
+            id="race-pace"
+            type="range"
+            min={0}
+            max={40}
+            value={paceMs}
+            onChange={(e) => setPaceMs(Number.parseInt(e.target.value, 10))}
+          />
+        </div>
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-testid="start-race-btn"
+            disabled={racing}
+            onClick={() => launchRace(faultId, seed)}
+          >
+            {racing ? "Racing..." : "Start race"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-testid="new-seed-race-btn"
+            disabled={racing}
+            onClick={() => {
+              const nextSeed = seed + 1;
+              setSeed(nextSeed);
+              launchRace(faultId, nextSeed);
+            }}
+          >
+            Run again with new seed
+          </button>
+          {queuedRounds > 0 && (
+            <button type="button" className="btn btn-sm" onClick={drainAll}>
+              Skip pacing ({queuedRounds})
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            data-testid="run-batch-btn"
+            disabled={batchLoading}
+            onClick={handleBatch}
+          >
+            {batchLoading ? "Running 40 seeds..." : "Run 40-seed batch"}
+          </button>
+        </div>
+      </div>
+
+      {raceError && <div className="alert alert-red" style={{ marginBottom: 10 }}>{raceError}</div>}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <LaneStrip
+          title="Random sampling"
+          methodKey="random"
+          ticks={randomTicks}
+          budget={500}
+          firstHit={randomHit}
+          running={racing}
+          totalCompleted={randomTicks.length}
+          resultTestId="race-random-result"
+        />
+        <LaneStrip
+          title="OTA-Gate near-miss replay"
+          methodKey="ours"
+          ticks={oursTicks}
+          budget={500}
+          firstHit={oursHit}
+          running={racing}
+          totalCompleted={oursTicks.length}
+          resultTestId="race-ours-result"
+        />
+      </div>
+
+      <p style={{ margin: "10px 0 0", color: "var(--text-muted)" }}>
+        One race is an example. The distribution below is the evidence.
+      </p>
+
+      {batchError && <div className="alert alert-red" style={{ marginTop: 10 }}>{batchError}</div>}
+      {batchResult && <BatchStripPlot batch={batchResult} />}
+    </section>
+  );
+}

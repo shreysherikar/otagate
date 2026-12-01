@@ -11,6 +11,7 @@ const HONEST_IMPLEMENTED = [
   "Differential safety oracle evaluating REQ-AEB-01 (collision mitigation) and REQ-AEB-02 (no false activation)",
   "Self-contained HTML evidence pack, heuristic counterexample shrinker, and offline SHA-based replay verification",
   "Typer CLI, FastAPI REST/SSE service, and offline React single-page interface",
+  "Live lockstep strategy race, 40-seed detection distribution, and saved benchmark/control visualizations",
 ];
 
 const HONEST_PLANNED = [
@@ -19,7 +20,6 @@ const HONEST_PLANNED = [
   "Structural MC/DC coverage instrumentation (currently reported as not measured)",
   "Second ADAS/AD vehicle feature beyond AEB",
   "Empirical defect-history calibration for impact graph risk weights and tier thresholds",
-  "Interactive live lockstep race comparison on the Proof view",
 ];
 
 const HONEST_LIMITATIONS = [

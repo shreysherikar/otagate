@@ -1,4 +1,5 @@
 import type {
+  CoverageComparisonResponse,
   EvidenceMetadataResponse,
   ExperimentSummaryResponse,
   GateRunCreateResponse,
@@ -6,6 +7,11 @@ import type {
   GateRunSummary,
   HealthResponse,
   ImpactGraphResponse,
+  RaceBatchRequest,
+  RaceBatchResponse,
+  RaceFaultInfo,
+  RaceStartRequest,
+  RaceStartResponse,
   ReleaseInfo,
   ReplayVerifyResponse,
   ShrunkScenarioResponse,
@@ -103,6 +109,30 @@ export function fetchEvidenceShrunk(
 
 export function fetchExperimentsSummary(): Promise<ExperimentSummaryResponse> {
   return fetchJson<ExperimentSummaryResponse>("/api/experiments/summary");
+}
+
+export function fetchRaceFaults(): Promise<RaceFaultInfo[]> {
+  return fetchJson<RaceFaultInfo[]>("/api/experiments/faults");
+}
+
+export function startRace(body: RaceStartRequest): Promise<RaceStartResponse> {
+  return fetchJson<RaceStartResponse>("/api/experiments/race", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function runRaceBatch(body: RaceBatchRequest): Promise<RaceBatchResponse> {
+  return fetchJson<RaceBatchResponse>("/api/experiments/race/batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchCoverageComparison(): Promise<CoverageComparisonResponse> {
+  return fetchJson<CoverageComparisonResponse>("/api/experiments/coverage");
 }
 
 export function fetchStatus(): Promise<StatusResponse> {
