@@ -361,3 +361,51 @@ def test_api_evidence_files_and_shrunk_endpoints(client: TestClient) -> None:
         "counterexample_index": 99,
         "data": None,
     }
+
+
+def test_api_race_and_coverage_endpoints(client: TestClient) -> None:
+    """Experiment faults, lockstep SSE race, batch race, and coverage endpoints work."""
+    faults_resp = client.get("/api/experiments/faults")
+    assert faults_resp.status_code == 200
+    faults = faults_resp.json()
+    assert len(faults) == 38
+    assert any(f["fault_id"] == 11 and f["rare"] for f in faults)
+
+    bad_fault = client.post("/api/experiments/race", json={"fault_id": 9999})
+    assert bad_fault.status_code == 400
+    bad_method = client.post(
+        "/api/experiments/race", json={"fault_id": 11, "methods": ["bad", "ours"]}
+    )
+    assert bad_method.status_code == 400
+    missing_race = client.get("/api/experiments/race/nonexistent/events")
+    assert missing_race.status_code == 404
+
+    start_resp = client.post(
+        "/api/experiments/race",
+        json={"fault_id": 11, "methods": ["random", "ours"], "budget": 150, "seeds": [3000, 3000]},
+    )
+    assert start_resp.status_code == 200
+    race_id = start_resp.json()["race_id"]
+
+    sse_resp = client.get(f"/api/experiments/race/{race_id}/events")
+    assert sse_resp.status_code == 200
+    frames = _parse_sse_stream(sse_resp.text)
+    assert len(frames) >= 2
+    assert frames[-1][1]["type"] == "race_summary"
+    assert frames[-1][1]["fault_id"] == 11
+
+    batch_resp = client.post(
+        "/api/experiments/race/batch",
+        json={"fault_id": 11, "budget": 120, "n_seeds": 4, "seed_start": 3000},
+    )
+    assert batch_resp.status_code == 200
+    batch = batch_resp.json()
+    assert batch["n_seeds"] == 4
+    assert len(batch["results"]) == 4
+
+    cov_resp = client.get("/api/experiments/coverage")
+    assert cov_resp.status_code == 200
+    cov = cov_resp.json()
+    assert set(cov["methods"].keys()) == {"random", "ours"}
+    assert cov["methods"]["ours"]["false_activation_checks"] < 0.35
+    assert cov["methods"]["random"]["false_activation_checks"] > 0.40
