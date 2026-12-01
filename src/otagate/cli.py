@@ -1,0 +1,1079 @@
+"""Command-line interface for OTA-Gate."""
+
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+import uvicorn
+import yaml
+
+from otagate.corpus.corpus import Corpus, build_corpus
+from otagate.diff.astmap import ControllerASTMapper
+from otagate.diff.gitdiff import changed_files
+from otagate.experiments.analysis import generate_summary_csv
+from otagate.experiments.runner import run_all_experiments
+from otagate.experiments.sensitivity import run_sensitivity_study
+from otagate.experiments.stream import run_stream_simulation
+from otagate.gate.config import GateConfig
+from otagate.gate.engine import Gate
+from otagate.gate.replay import replay
+from otagate.risk.graph import ImpactGraph
+from otagate.risk.score import TierConfig, risk
+from otagate.service.schemas import (
+    SIMULATOR_DISCLAIMER,
+    CoverageEvent,
+    DiffEvent,
+    GateStartedEvent,
+    ImpactEvent,
+    RiskEvent,
+    RunEvent,
+    VerdictEvent,
+)
+from otagate.sim.build import build_engine
+from otagate.sim.oracle import OracleConfig
+from otagate.sim.scenario import Scenario
+
+app = typer.Typer(
+    name="otagate",
+    help="Diff-driven test prioritisation and safety gate for vehicle OTA updates.",
+    no_args_is_help=True,
+)
+corpus_app = typer.Typer(help="Build and verify baseline scenario corpora.")
+experiment_app = typer.Typer(help="Run research reproduction and sensitivity benchmarks.")
+releases_app = typer.Typer(help="Inspect repository release branches and diff risk.")
+
+app.add_typer(corpus_app, name="corpus")
+app.add_typer(experiment_app, name="experiment")
+app.add_typer(releases_app, name="releases")
+
+
+def _resolve_repo_root(repo: Path | None) -> Path:
+    """Resolve repository root cleanly from explicit argument or current git workspace."""
+    if repo is not None:
+        return repo.resolve()
+    cwd = Path.cwd().resolve()
+    if (cwd / "config" / "blocks.yaml").exists():
+        return cwd
+    res = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        return Path(res.stdout.strip()).resolve()
+    return cwd
+
+
+def _resolve_cli_ref(repo_root: Path, ref: str) -> tuple[str, str]:
+    """Resolve a git ref (or unambiguous glob pattern like release/r11-*) to (ref_name, sha)."""
+    res = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0:
+        return ref, res.stdout.strip()
+
+    if any(ch in ref for ch in ("*", "?")):
+        glob_res = subprocess.run(
+            [
+                "git",
+                "for-each-ref",
+                "--format=%(refname:short)%09%(objectname)",
+                f"refs/heads/{ref}",
+                f"refs/tags/{ref}",
+            ],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        matches = [line.split("\t", 1) for line in glob_res.stdout.splitlines() if "\t" in line]
+        if len(matches) == 1:
+            return matches[0][0].strip(), matches[0][1].strip()
+        if len(matches) > 1:
+            names = ", ".join(m[0] for m in matches)
+            typer.secho(
+                f"Error: ambiguous git reference pattern '{ref}': matches {names}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=2)
+
+    typer.secho(f"Error: git reference not found: {ref}", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=2)
+
+
+def _check_git_ref(repo_root: Path, ref: str) -> str:
+    """Resolve a git ref (or unambiguous glob pattern like release/r11-*) to SHA or exit 2."""
+    _, sha = _resolve_cli_ref(repo_root, ref)
+    return sha
+
+
+def _get_git_file(repo_root: Path, rev: str, rel_path: str) -> str:
+    """Read file content at git revision via git show."""
+    res = subprocess.run(
+        ["git", "show", f"{rev}:{rel_path}"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        typer.secho(
+            f"Error: failed reading {rel_path} at {rev}: {res.stderr.strip()}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    return res.stdout
+
+
+def _load_configs(repo_root: Path, evidence_dir: Path | None = None) -> GateConfig:
+    """Load and validate Gate YAML configuration files, exiting with 3 on config errors."""
+    cfg = GateConfig.load_default(repo_root)
+    if evidence_dir is not None:
+        cfg = GateConfig(
+            blocks_yaml=cfg.blocks_yaml,
+            impact_graph_yaml=cfg.impact_graph_yaml,
+            tiers_yaml=cfg.tiers_yaml,
+            oracle_yaml=cfg.oracle_yaml,
+            cache_dir=cfg.cache_dir,
+            evidence_dir=evidence_dir.resolve(),
+        )
+    required = (cfg.blocks_yaml, cfg.impact_graph_yaml, cfg.tiers_yaml, cfg.oracle_yaml)
+    for p in required:
+        if not p.is_file():
+            typer.secho(f"Configuration error: missing {p}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=3)
+    try:
+        for p in required:
+            with open(p, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+            if not isinstance(data, dict):
+                raise TypeError(f"Expected mapping in {p}")
+    except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:
+        typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from exc
+    return cfg
+
+
+def _format_github_markdown(
+    base: str,
+    head: str,
+    started_evt: GateStartedEvent,
+    diff_evt: DiffEvent | None,
+    impact_evt: ImpactEvent | None,
+    risk_evt: RiskEvent | None,
+    coverage_evt: CoverageEvent | None,
+    first_failure_evt: RunEvent | None,
+    verdict_evt: VerdictEvent,
+) -> str:
+    """Format gate summary as GitHub-flavoured markdown suitable for a PR comment."""
+    _ = diff_evt
+    lines: list[str] = [f"### OTA-Gate: {verdict_evt.verdict}"]
+
+    tier = risk_evt.tier if risk_evt else 0
+    budget = risk_evt.budget if risk_evt else 0
+    score = risk_evt.score if risk_evt else 0.0
+    blocks = impact_evt.blocks if impact_evt else []
+    blocks_str = ", ".join(f"`{b}`" for b in blocks) if blocks else "`none` (no functional change)"
+
+    lines.append(
+        f"**Tier {tier} ({budget}-run budget)** · risk score {score:.1f} · "
+        f"changed block(s): {blocks_str}"
+    )
+    lines.append("")
+
+    if risk_evt and risk_evt.terms:
+        lines.append("| Requirement | Criticality | Distance | Via Block | Contribution |")
+        lines.append("|---|---|---|---|---|")
+        for t in risk_evt.terms:
+            lines.append(
+                f"| {t.requirement} | {t.criticality} | {t.distance} | "
+                f"`{t.via_block}` | {t.contribution:.2f} |"
+            )
+        lines.append("")
+
+    if verdict_evt.verdict == "NO-GO" and first_failure_evt is not None:
+        sc = first_failure_evt.scenario
+        lines.append(
+            f"**First failure at run {first_failure_evt.index}** (`{first_failure_evt.source}`, "
+            f"seed `{first_failure_evt.seed}`): "
+            f"`v0={sc['v0']:.1f}` km/h, `gap0={sc['gap0']:.1f}` m, "
+            f"`vl_frac={sc['vl_frac']:.2f}`, `a_lead={sc['a_lead']:.2f}` m/s², "
+            f"`mu={sc['mu']:.2f}`, `lat={sc['lat']:.2f}` m"
+        )
+        base_r = first_failure_evt.baseline
+        cand_r = first_failure_evt.candidate
+        base_desc = (
+            f"collides at {base_r.impact * 3.6:.1f} km/h"
+            if base_r.collided
+            else f"stops {base_r.min_gap:.2f} m short"
+        )
+        cand_desc = (
+            f"collides at {cand_r.impact * 3.6:.1f} km/h ({cand_r.impact:.2f} m/s)"
+            if cand_r.collided
+            else f"min gap {cand_r.min_gap:.2f} m (decel {cand_r.peak_decel:.2f} m/s²)"
+        )
+        lines.append(f"- Baseline: {base_desc}")
+        lines.append(f"- Candidate: {cand_desc}")
+        lines.append("")
+    else:
+        lines.append(
+            f"No regression found within {verdict_evt.runs} runs (budget {budget}) "
+            f"comparing `{base}` (`{started_evt.base_sha[:8]}`) to "
+            f"`{head}` (`{started_evt.head_sha[:8]}`)."
+        )
+        lines.append("")
+
+    if coverage_evt is not None:
+        cov = coverage_evt.coverage
+        lines.append(
+            f"Coverage: {cov.runs} runs · {cov.near_miss_replays} near-miss replays · "
+            f"{cov.false_activation_probes} probes · {cov.fresh_samples} fresh · "
+            f"cells {cov.operating_domain_cells} · MC/DC: {cov.mc_dc}"
+        )
+        lines.append("")
+
+    lines.append(
+        f"Evidence pack: `{verdict_evt.evidence_dir}` · "
+        f"Reproduce: `otagate replay {verdict_evt.evidence_dir}`"
+    )
+    lines.append("")
+    lines.append(
+        f'_GO means "no regression found within this budget", not proof of safety. '
+        f"{SIMULATOR_DISCLAIMER}; risk weights are placeholders._"
+    )
+    return "\n".join(lines)
+
+
+@app.command()
+def gate(
+    head: Annotated[str, typer.Option("--head", help="Candidate git reference.")],
+    base: Annotated[str, typer.Option("--base", help="Baseline git reference.")] = "baseline",
+    seed: Annotated[int, typer.Option("--seed", help="RNG seed for scenario selection.")] = 1,
+    budget: Annotated[
+        int | None, typer.Option("--budget", help="Optional scenario budget override.")
+    ] = None,
+    full: Annotated[
+        bool, typer.Option("--full", help="Run full budget without stopping at first failure.")
+    ] = False,
+    events: Annotated[
+        str | None,
+        typer.Option("--events", help="Write JSON Lines events to FILE or '-' for stdout."),
+    ] = None,
+    evidence_dir: Annotated[
+        Path | None,
+        typer.Option("--evidence-dir", help="Base directory for generated evidence packs."),
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="Output format: text, json, or github.")
+    ] = "text",
+    corpus: Annotated[
+        Path | None,
+        typer.Option("--corpus", help="Path to corpus .npz file (defaults to golden/corpus.npz)."),
+    ] = None,
+    repo: Annotated[
+        Path | None, typer.Option("--repo", help="Git repository root directory.")
+    ] = None,
+) -> None:
+    """Run the OTA-Gate verification pipeline between BASE and HEAD."""
+    if fmt not in ("text", "json", "github"):
+        typer.secho(
+            f"Configuration error: unsupported format '{fmt}' (expected text, json, or github)",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=3)
+
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root, evidence_dir=evidence_dir)
+
+    corpus_path = corpus.resolve() if corpus is not None else (repo_root / "golden" / "corpus.npz")
+    if not corpus_path.is_file():
+        typer.secho(f"Error: corpus file not found: {corpus_path}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+
+    base_ref_resolved, base_sha = _resolve_cli_ref(repo_root, base)
+    head_ref_resolved, _ = _resolve_cli_ref(repo_root, head)
+
+    base_ctrl_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
+    base_ctrl_hash = hashlib.sha256(base_ctrl_src.encode("utf-8")).hexdigest()
+    try:
+        loaded_corpus = Corpus.load(corpus_path, verify_baseline_hash=base_ctrl_hash)
+    except ValueError as exc:
+        typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from exc
+    except (OSError, KeyError) as exc:
+        typer.secho(f"Error loading corpus {corpus_path}: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    stream_to_stdout = events == "-"
+    started_evt: GateStartedEvent | None = None
+    diff_evt: DiffEvent | None = None
+    impact_evt: ImpactEvent | None = None
+    risk_evt: RiskEvent | None = None
+    coverage_evt: CoverageEvent | None = None
+    first_failure_evt: RunEvent | None = None
+    verdict_evt: VerdictEvent | None = None
+
+    with contextlib.ExitStack() as stack:
+        events_fh = None
+        if events is not None and not stream_to_stdout:
+            ev_out_path = Path(events)
+            ev_out_path.parent.mkdir(parents=True, exist_ok=True)
+            events_fh = stack.enter_context(open(ev_out_path, "w", encoding="utf-8"))
+
+        try:
+            gate_obj = Gate(repo=repo_root, corpus_path=corpus_path, cfg=cfg, corpus=loaded_corpus)
+            for evt in gate_obj.run(
+                base_ref_resolved, head_ref_resolved, seed=seed, budget=budget, full=full
+            ):
+                if stream_to_stdout:
+                    sys.stdout.write(evt.model_dump_json() + "\n")
+                    sys.stdout.flush()
+                elif events_fh is not None:
+                    events_fh.write(evt.model_dump_json() + "\n")
+                    events_fh.flush()
+
+                if isinstance(evt, GateStartedEvent):
+                    started_evt = evt
+                elif isinstance(evt, DiffEvent):
+                    diff_evt = evt
+                elif isinstance(evt, ImpactEvent):
+                    impact_evt = evt
+                elif isinstance(evt, RiskEvent):
+                    risk_evt = evt
+                elif isinstance(evt, RunEvent):
+                    if evt.violated and first_failure_evt is None:
+                        first_failure_evt = evt
+                elif isinstance(evt, CoverageEvent):
+                    coverage_evt = evt
+                elif isinstance(evt, VerdictEvent):
+                    verdict_evt = evt
+        except subprocess.CalledProcessError as exc:
+            typer.secho(f"Git error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2) from exc
+        except (OSError, RuntimeError, ValueError) as exc:
+            typer.secho(f"Tool error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2) from exc
+
+    if verdict_evt is None or started_evt is None:
+        typer.secho("Tool error: gate terminated without verdict", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+
+    out_stream_err = stream_to_stdout
+    if fmt == "json":
+        summary_payload = {
+            "verdict": verdict_evt.verdict,
+            "gate_run_id": verdict_evt.gate_run_id,
+            "base": base_ref_resolved,
+            "head": head_ref_resolved,
+            "base_sha": started_evt.base_sha,
+            "head_sha": started_evt.head_sha,
+            "seed": seed,
+            "runs": verdict_evt.runs,
+            "first_failure_run": verdict_evt.first_failure_run,
+            "blocks": impact_evt.blocks if impact_evt else [],
+            "risk_score": risk_evt.score if risk_evt else 0.0,
+            "tier": risk_evt.tier if risk_evt else 0,
+            "budget": risk_evt.budget if risk_evt else 0,
+            "coverage": coverage_evt.coverage.model_dump() if coverage_evt else {},
+            "counterexample": first_failure_evt.scenario if first_failure_evt else None,
+            "evidence_dir": verdict_evt.evidence_dir,
+            "simulator_label": SIMULATOR_DISCLAIMER,
+        }
+        typer.echo(json.dumps(summary_payload, indent=2), err=out_stream_err)
+    elif fmt == "github":
+        md = _format_github_markdown(
+            base=base_ref_resolved,
+            head=head_ref_resolved,
+            started_evt=started_evt,
+            diff_evt=diff_evt,
+            impact_evt=impact_evt,
+            risk_evt=risk_evt,
+            coverage_evt=coverage_evt,
+            first_failure_evt=first_failure_evt,
+            verdict_evt=verdict_evt,
+        )
+        typer.echo(md, err=out_stream_err)
+    else:
+        blocks_list = impact_evt.blocks if impact_evt else []
+        tier = risk_evt.tier if risk_evt else 0
+        bud = risk_evt.budget if risk_evt else 0
+        sc_val = risk_evt.score if risk_evt else 0.0
+        typer.echo(f"Simulator       : {SIMULATOR_DISCLAIMER}", err=out_stream_err)
+        typer.echo(
+            f"Diff            : {base_ref_resolved} ({started_evt.base_sha[:8]}) -> "
+            f"{head_ref_resolved} ({started_evt.head_sha[:8]})",
+            err=out_stream_err,
+        )
+        typer.echo(
+            f"Changed blocks  : {', '.join(blocks_list) if blocks_list else 'none'}",
+            err=out_stream_err,
+        )
+        typer.echo(
+            f"Risk            : {sc_val:.1f} -> Tier {tier} (budget {bud} runs)",
+            err=out_stream_err,
+        )
+        typer.echo(f"Runs executed   : {verdict_evt.runs}", err=out_stream_err)
+        typer.echo(f"Verdict         : {verdict_evt.verdict}", err=out_stream_err)
+        if coverage_evt is not None:
+            c = coverage_evt.coverage
+            typer.echo(
+                f"Coverage        : near_miss={c.near_miss_replays}, probes={c.false_activation_probes}, "
+                f"fresh={c.fresh_samples}, diff_behav={c.behaviour_differed_from_baseline}, "
+                f"req01={c.req01_checked}, req02={c.req02_checked}, "
+                f"cells={c.operating_domain_cells}, mc_dc={c.mc_dc}",
+                err=out_stream_err,
+            )
+        if verdict_evt.verdict == "NO-GO" and first_failure_evt is not None:
+            sc_p = first_failure_evt.scenario
+            typer.echo(
+                f"Counterexample  : run #{first_failure_evt.index} ({first_failure_evt.source}, "
+                f"seed={first_failure_evt.seed})",
+                err=out_stream_err,
+            )
+            typer.echo(
+                f"  Scenario      : v0={sc_p['v0']:.3f}, gap0={sc_p['gap0']:.3f}, "
+                f"vl_frac={sc_p['vl_frac']:.3f}, a_lead={sc_p['a_lead']:.3f}, "
+                f"mu={sc_p['mu']:.3f}, lat={sc_p['lat']:.3f}, "
+                f"sigma={sc_p['sigma']:.3f}, p_drop={sc_p['p_drop']:.3f}",
+                err=out_stream_err,
+            )
+            typer.echo(
+                f"  Baseline      : min_gap={first_failure_evt.baseline.min_gap:.3f} m, "
+                f"collided={first_failure_evt.baseline.collided}",
+                err=out_stream_err,
+            )
+            typer.echo(
+                f"  Candidate     : min_gap={first_failure_evt.candidate.min_gap:.3f} m, "
+                f"collided={first_failure_evt.candidate.collided}, "
+                f"impact={first_failure_evt.candidate.impact:.3f} m/s",
+                err=out_stream_err,
+            )
+        else:
+            typer.echo(
+                "Note            : No regression found within this budget (not a proof of safety).",
+                err=out_stream_err,
+            )
+        typer.echo(f"Evidence        : {verdict_evt.evidence_dir}", err=out_stream_err)
+        typer.echo(
+            f"Replay          : otagate replay {verdict_evt.evidence_dir}", err=out_stream_err
+        )
+
+    raise typer.Exit(code=1 if verdict_evt.verdict == "NO-GO" else 0)
+
+
+@app.command()
+def diff(
+    head: Annotated[str, typer.Option("--head", help="Candidate git reference.")],
+    base: Annotated[str, typer.Option("--base", help="Baseline git reference.")] = "baseline",
+    fmt: Annotated[str, typer.Option("--format", help="Output format: text or json.")] = "text",
+    repo: Annotated[
+        Path | None, typer.Option("--repo", help="Git repository root directory.")
+    ] = None,
+) -> None:
+    """Analyse code diff between BASE and HEAD, map blocks, and calculate risk tier."""
+    if fmt not in ("text", "json"):
+        typer.secho(f"Configuration error: invalid format '{fmt}'", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3)
+
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    base_resolved, base_sha = _resolve_cli_ref(repo_root, base)
+    head_resolved, head_sha = _resolve_cli_ref(repo_root, head)
+
+    cf = changed_files(repo_root, base=base_sha, head=head_sha)
+    old_srcs: dict[str, str] = {}
+    new_srcs: dict[str, str] = {}
+    for fc in cf:
+        if fc.path.endswith(".py"):
+            res_old = subprocess.run(
+                ["git", "show", f"{base_sha}:{fc.path}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            old_srcs[fc.path] = res_old.stdout if res_old.returncode == 0 else ""
+            res_new = subprocess.run(
+                ["git", "show", f"{head_sha}:{fc.path}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            new_srcs[fc.path] = res_new.stdout if res_new.returncode == 0 else ""
+
+    mapper = ControllerASTMapper(cfg.blocks_yaml)
+    map_res = mapper.map_changes(cf, old_srcs, new_srcs)
+    graph = ImpactGraph(cfg.impact_graph_yaml)
+    tier_cfg = TierConfig.from_yaml(cfg.tiers_yaml)
+    risk_res = risk(
+        blocks=map_res.blocks,
+        graph=graph,
+        tier_config=tier_cfg,
+        unmapped=map_res.unmapped,
+        is_non_functional=map_res.is_non_functional,
+        warning=map_res.warning,
+    )
+
+    if fmt == "json":
+        payload = {
+            "base": base_resolved,
+            "head": head_resolved,
+            "base_sha": base_sha,
+            "head_sha": head_sha,
+            "blocks": sorted(map_res.blocks),
+            "changed_symbols": map_res.changed_symbols,
+            "unmapped": map_res.unmapped,
+            "is_non_functional": map_res.is_non_functional,
+            "warning": risk_res.warning,
+            "score": risk_res.score,
+            "tier": risk_res.tier,
+            "budget": risk_res.budget,
+            "terms": [
+                {
+                    "requirement": t.requirement,
+                    "criticality": t.criticality,
+                    "distance": t.distance,
+                    "via_block": t.via_block,
+                    "contribution": t.contribution,
+                }
+                for t in risk_res.terms
+            ],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        typer.echo(
+            f"Diff            : {base_resolved} ({base_sha[:8]}) -> "
+            f"{head_resolved} ({head_sha[:8]})"
+        )
+        typer.echo(f"Changed files   : {', '.join(f.path for f in cf) if cf else 'none'}")
+        typer.echo(
+            f"Changed blocks  : {', '.join(sorted(map_res.blocks)) if map_res.blocks else 'none'}"
+        )
+        if risk_res.warning:
+            typer.secho(f"Warning         : {risk_res.warning}", fg=typer.colors.YELLOW)
+        typer.echo(f"Risk score      : {risk_res.score:.1f}")
+        typer.echo(f"Tier            : Tier {risk_res.tier} (budget {risk_res.budget} runs)")
+        for t in risk_res.terms:
+            typer.echo(
+                f"  - {t.requirement} (crit={t.criticality}, dist={t.distance}, "
+                f"via={t.via_block}) -> +{t.contribution:.2f}"
+            )
+
+
+@corpus_app.command("build")
+def corpus_build(
+    out: Annotated[Path, typer.Option("--out", help="Output .npz path.")] = Path("corpus.npz"),
+    n: Annotated[int, typer.Option("--n", help="Number of baseline scenarios.")] = 6000,
+    rng_seed: Annotated[int, typer.Option("--rng-seed", help="RNG seed for scenario draws.")] = 777,
+    seed0: Annotated[int, typer.Option("--seed0", help="Starting sensor noise seed.")] = 5_000_000,
+    base: Annotated[str, typer.Option("--base", help="Baseline git reference.")] = "baseline",
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Build a baseline regression corpus and write its .npz and metadata .json files."""
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    base_sha = _check_git_ref(repo_root, base)
+    base_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
+    base_hash = hashlib.sha256(base_src.encode("utf-8")).hexdigest()
+
+    engine_base = build_engine(base_src, cfg.cache_dir)
+    c = build_corpus(
+        engine_base,
+        n=n,
+        rng_seed=rng_seed,
+        seed0=seed0,
+        baseline_hash=base_hash,
+    )
+    out_path = out if out.is_absolute() else (Path.cwd() / out)
+    c.save(out_path)
+    typer.echo(
+        f"Built corpus ({len(c)} scenarios, near_miss={len(c.collision_boundary())}, "
+        f"fa_pool={len(c.false_activation_pool())}) -> {out_path}"
+    )
+
+
+@corpus_app.command("verify")
+def corpus_verify(
+    corpus_path: Annotated[
+        Path | None,
+        typer.Option("--corpus", help="Path to corpus .npz (defaults to golden/corpus.npz)."),
+    ] = None,
+    base: Annotated[str, typer.Option("--base", help="Baseline git reference.")] = "baseline",
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Verify corpus integrity and consistency against the baseline controller."""
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    target = corpus_path.resolve() if corpus_path else (repo_root / "golden" / "corpus.npz")
+    if not target.is_file():
+        typer.secho(f"Error: corpus file not found: {target}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+
+    base_sha = _check_git_ref(repo_root, base)
+    base_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
+    base_hash = hashlib.sha256(base_src.encode("utf-8")).hexdigest()
+
+    try:
+        loaded = Corpus.load(target, verify_baseline_hash=base_hash)
+    except ValueError as exc:
+        typer.secho(f"Corpus mismatch: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from exc
+
+    # Verify manifest SHA if verifying golden/corpus.npz
+    manifest_p = repo_root / "golden" / "manifest.json"
+    if target == (repo_root / "golden" / "corpus.npz").resolve() and manifest_p.is_file():
+        with open(manifest_p, encoding="utf-8") as f:
+            manifest = json.load(f)
+        expected_sha = manifest.get("files", {}).get("corpus.npz")
+        actual_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+        if expected_sha and actual_sha != expected_sha:
+            typer.secho(
+                f"Corpus SHA mismatch against golden/manifest.json: {actual_sha} != {expected_sha}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=3)
+
+    # Spot-check simulation consistency against compiled baseline engine
+    engine_base = build_engine(base_src, cfg.cache_dir)
+    n_len = len(loaded)
+    check_indices = sorted({0, min(100, n_len - 1), min(3997, n_len - 1), n_len - 1})
+    for idx in check_indices:
+        x = loaded.X[idx]
+        seed = int(loaded.S[idx])
+        overlap = abs(x[5]) < 1.8
+        g = engine_base.run_arr(x, seed, role=0)
+        expected_rg = 30.0 if not overlap else (g[0] if g[1] == 0 else -g[2])
+        if abs(expected_rg - float(loaded.rg[idx])) > 1e-9:
+            typer.secho(
+                f"Corpus verification failed at index {idx}: "
+                f"engine rg={expected_rg} != corpus rg={loaded.rg[idx]}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=3)
+
+    typer.secho(
+        f"Corpus verified: {target} ({len(loaded)} scenarios, "
+        f"near_miss={len(loaded.collision_boundary())}, baseline_sha={base_sha[:8]})",
+        fg=typer.colors.GREEN,
+    )
+
+
+@app.command("replay")
+def replay_cmd(
+    evidence_dir: Annotated[Path, typer.Argument(help="Path to evidence pack directory.")],
+    counterexample: Annotated[
+        int, typer.Option("--counterexample", help="Counterexample index.")
+    ] = 1,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Rebuild baseline/candidate engines from stored SHAs and verify counterexample trace."""
+    repo_root = _resolve_repo_root(repo)
+    ev_dir = evidence_dir.resolve()
+    if not ev_dir.is_dir():
+        typer.secho(f"Error: evidence directory not found: {ev_dir}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+
+    try:
+        res = replay(ev_dir, counterexample_index=counterexample, repo_root=repo_root)
+    except subprocess.CalledProcessError as exc:
+        typer.secho(f"Git error during replay: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    except (OSError, KeyError, ValueError) as exc:
+        typer.secho(f"Replay error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    res.print_summary()
+    raise typer.Exit(code=0 if res.success else 1)
+
+
+@experiment_app.command("run")
+def experiment_run(
+    all_trials: Annotated[
+        bool, typer.Option("--all", help="Run all 38 faults across all methods.")
+    ] = True,
+    out: Annotated[Path | None, typer.Option("--out", help="Output results.json path.")] = None,
+    jobs: Annotated[int, typer.Option("--jobs", help="Number of parallel worker processes.")] = 4,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Execute the comparative experimental suite and save results.json."""
+    _ = all_trials
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    corpus_path = repo_root / "golden" / "corpus.npz"
+    automut_path = repo_root / "golden" / "automut_screen.json"
+    out_path = out.resolve() if out else (repo_root / "results" / "results.json")
+
+    loaded_corpus = Corpus.load(corpus_path)
+    results = run_all_experiments(
+        repo_root=repo_root,
+        cache_dir=cfg.cache_dir,
+        corpus=loaded_corpus,
+        automut_path=automut_path,
+        n_jobs=jobs,
+        output_file=out_path,
+    )
+    typer.echo(f"Completed {len(results)} trials -> {out_path}")
+
+
+@experiment_app.command("analyze")
+def experiment_analyze(
+    results_path: Annotated[
+        Path | None, typer.Option("--results", help="Path to results.json.")
+    ] = None,
+    out: Annotated[Path | None, typer.Option("--out", help="Output summary.csv path.")] = None,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Aggregate experiment results.json into summary.csv with bootstrap intervals."""
+    repo_root = _resolve_repo_root(repo)
+    in_path = results_path.resolve() if results_path else (repo_root / "results" / "results.json")
+    if not in_path.is_file():
+        typer.secho(f"Error: results file not found: {in_path}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+    out_path = out.resolve() if out else (repo_root / "results" / "summary.csv")
+    automut_path = repo_root / "golden" / "automut_screen.json"
+
+    with open(in_path, encoding="utf-8") as f:
+        results = json.load(f)
+    df = generate_summary_csv(results, automut_path=automut_path, output_csv=out_path)
+    typer.echo(f"Wrote {len(df)} summary rows -> {out_path}")
+
+
+@experiment_app.command("stream")
+def experiment_stream(
+    results_path: Annotated[
+        Path | None, typer.Option("--results", help="Path to results.json.")
+    ] = None,
+    out: Annotated[Path | None, typer.Option("--out", help="Output stream.json path.")] = None,
+    seed: Annotated[int, typer.Option("--seed", help="RNG seed for stream Monte Carlo.")] = 11,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Simulate a 100-release stream comparing tiered vs fixed budgets."""
+    repo_root = _resolve_repo_root(repo)
+    in_path = results_path.resolve() if results_path else (repo_root / "results" / "results.json")
+    if not in_path.is_file():
+        typer.secho(f"Error: results file not found: {in_path}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+    out_path = out.resolve() if out else (repo_root / "results" / "stream.json")
+    automut_path = repo_root / "golden" / "automut_screen.json"
+
+    with open(in_path, encoding="utf-8") as f:
+        results = json.load(f)
+    summary = run_stream_simulation(
+        results,
+        automut_path=automut_path,
+        rng_seed=seed,
+        output_file=out_path,
+    )
+    typer.echo(json.dumps(summary, indent=2))
+
+
+@experiment_app.command("sensitivity")
+def experiment_sensitivity(
+    out: Annotated[Path | None, typer.Option("--out", help="Output sensitivity.json path.")] = None,
+    n_corpora: Annotated[
+        int, typer.Option("--n-corpora", help="Number of independent corpora per size.")
+    ] = 5,
+    n_seeds: Annotated[int, typer.Option("--n-seeds", help="Seeds evaluated per fault.")] = 10,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """Run the corpus-size sensitivity study."""
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    out_path = out.resolve() if out else (repo_root / "results" / "sensitivity.json")
+    automut_path = repo_root / "golden" / "automut_screen.json"
+
+    base_src = _get_git_file(repo_root, "baseline", "firmware/aeb/controller.py")
+    engine_base = build_engine(base_src, cfg.cache_dir)
+    res = run_sensitivity_study(
+        repo_root=repo_root,
+        cache_dir=cfg.cache_dir,
+        engine_baseline=engine_base,
+        automut_path=automut_path,
+        n_corpora=n_corpora,
+        n_seeds=n_seeds,
+        output_file=out_path,
+    )
+    typer.echo(f"Sensitivity study complete -> {out_path} ({len(res['sizes'])} sizes)")
+
+
+@releases_app.command("list")
+def releases_list(
+    base: Annotated[
+        str, typer.Option("--base", help="Baseline reference to diff against.")
+    ] = "baseline",
+    fmt: Annotated[str, typer.Option("--format", help="Output format: text or json.")] = "text",
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+) -> None:
+    """List release refs with changed architectural blocks and computed risk score."""
+    if fmt not in ("text", "json"):
+        typer.secho(f"Configuration error: invalid format '{fmt}'", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3)
+
+    repo_root = _resolve_repo_root(repo)
+    cfg = _load_configs(repo_root)
+    base_sha = _check_git_ref(repo_root, base)
+
+    res = subprocess.run(
+        [
+            "git",
+            "for-each-ref",
+            "--format=%(refname:short)%09%(objectname)%09%(subject)",
+            "refs/heads/release",
+        ],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    mapper = ControllerASTMapper(cfg.blocks_yaml)
+    graph = ImpactGraph(cfg.impact_graph_yaml)
+    tier_cfg = TierConfig.from_yaml(cfg.tiers_yaml)
+
+    rows: list[dict[str, Any]] = []
+    for line in sorted(res.stdout.splitlines()):
+        if not line.strip():
+            continue
+        ref, sha, subject = (line.split("\t", 2) + ["", ""])[:3]
+        cf = changed_files(repo_root, base=base_sha, head=sha)
+        old_srcs: dict[str, str] = {}
+        new_srcs: dict[str, str] = {}
+        for fc in cf:
+            if fc.path.endswith(".py"):
+                old_srcs[fc.path] = _get_git_file(repo_root, base_sha, fc.path)
+                new_srcs[fc.path] = _get_git_file(repo_root, sha, fc.path)
+        map_res = mapper.map_changes(cf, old_srcs, new_srcs)
+        risk_res = risk(
+            blocks=map_res.blocks,
+            graph=graph,
+            tier_config=tier_cfg,
+            unmapped=map_res.unmapped,
+            is_non_functional=map_res.is_non_functional,
+        )
+        rows.append(
+            {
+                "ref": ref,
+                "sha": sha[:12],
+                "subject": subject,
+                "blocks": sorted(map_res.blocks),
+                "score": risk_res.score,
+                "tier": risk_res.tier,
+                "budget": risk_res.budget,
+            }
+        )
+
+    if fmt == "json":
+        typer.echo(json.dumps(rows, indent=2))
+    else:
+        typer.echo(f"{'Ref':<38} | {'SHA':<8} | {'Blocks':<20} | {'Score':<5} | {'Tier':<6}")
+        typer.echo("-" * 88)
+        for r in rows:
+            blks = ",".join(r["blocks"]) if r["blocks"] else "none"
+            typer.echo(
+                f"{r['ref']:<38} | {r['sha'][:8]:<8} | {blks:<20} | "
+                f"{r['score']:<5.1f} | Tier {r['tier']}"
+            )
+
+
+@app.command()
+def doctor(
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+    corpus: Annotated[Path | None, typer.Option("--corpus", help="Corpus .npz path.")] = None,
+    fix: Annotated[
+        bool,
+        typer.Option("--fix", help="Clear compile cache if corrupted and retry build."),
+    ] = False,
+) -> None:
+    """Check environment health, git refs, configuration files, corpus, and Numba compile."""
+    repo_root = _resolve_repo_root(repo)
+    all_ok = True
+    exit_err = 2
+
+    def _report(ok: bool, name: str, detail: str) -> None:
+        nonlocal all_ok
+        label = "[PASS]" if ok else "[FAIL]"
+        color = typer.colors.GREEN if ok else typer.colors.RED
+        typer.secho(f"{label} {name:<24} {detail}", fg=color)
+        if not ok:
+            all_ok = False
+
+    # 1. Python version
+    py_ver = sys.version_info
+    py_ok = py_ver >= (3, 11)
+    _report(py_ok, "Python runtime", f"{py_ver.major}.{py_ver.minor}.{py_ver.micro}")
+
+    # 2. Required dependencies
+    missing_deps: list[str] = []
+    versions_found: list[str] = []
+    for mod_name in ("numpy", "numba", "scipy", "sklearn", "pydantic", "yaml", "typer", "fastapi"):
+        try:
+            mod = __import__(mod_name)
+            v = getattr(mod, "__version__", "ok")
+            versions_found.append(f"{mod_name}={v}")
+        except ImportError:
+            missing_deps.append(mod_name)
+    _report(
+        len(missing_deps) == 0,
+        "Dependencies",
+        ", ".join(versions_found) if not missing_deps else f"missing: {', '.join(missing_deps)}",
+    )
+
+    # 3. Git repository & baseline ref
+    git_ok = False
+    git_detail = ""
+    base_src = ""
+    base_hash = ""
+    res_git = subprocess.run(
+        ["git", "rev-parse", "--verify", "baseline^{commit}"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res_git.returncode == 0:
+        base_sha = res_git.stdout.strip()
+        res_rel = subprocess.run(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/release"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        n_releases = len([x for x in res_rel.stdout.splitlines() if x.strip()])
+        res_src = subprocess.run(
+            ["git", "show", f"{base_sha}:firmware/aeb/controller.py"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_src.returncode == 0:
+            base_src = res_src.stdout
+            base_hash = hashlib.sha256(base_src.encode("utf-8")).hexdigest()
+            git_ok = True
+            git_detail = f"baseline={base_sha[:8]}, release branches={n_releases}"
+        else:
+            git_detail = "baseline lacks firmware/aeb/controller.py"
+    else:
+        git_detail = f"missing baseline git ref in {repo_root}"
+    _report(git_ok, "Git repository", git_detail)
+
+    # 4. Config YAML files
+    cfg = GateConfig.load_default(repo_root)
+    cfg_ok = True
+    cfg_detail = ""
+    try:
+        for p in (cfg.blocks_yaml, cfg.impact_graph_yaml, cfg.tiers_yaml, cfg.oracle_yaml):
+            if not p.is_file():
+                raise FileNotFoundError(f"Missing {p.name}")
+            with open(p, encoding="utf-8") as f:
+                yaml.safe_load(f)
+        OracleConfig.load_default(cfg.oracle_yaml)
+        TierConfig.from_yaml(cfg.tiers_yaml)
+        ImpactGraph(cfg.impact_graph_yaml)
+        ControllerASTMapper(cfg.blocks_yaml)
+        cfg_detail = "blocks, impact_graph, tiers, oracle valid"
+    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
+        cfg_ok = False
+        cfg_detail = str(exc)
+        exit_err = 3
+    _report(cfg_ok, "Configuration YAMLs", cfg_detail)
+
+    # 5. Corpus verification
+    corpus_p = corpus.resolve() if corpus else (repo_root / "golden" / "corpus.npz")
+    corp_ok = False
+    corp_detail = ""
+    loaded_corpus: Corpus | None = None
+    if not corpus_p.is_file():
+        corp_detail = f"missing {corpus_p} (run: otagate corpus build --out {corpus_p})"
+    else:
+        try:
+            loaded_corpus = Corpus.load(
+                corpus_p, verify_baseline_hash=base_hash if base_hash else None
+            )
+            corp_ok = True
+            corp_detail = f"{len(loaded_corpus)} scenarios at {corpus_p.name}"
+        except (OSError, ValueError, KeyError) as exc:
+            corp_detail = str(exc)
+            exit_err = 3
+    _report(corp_ok, "Scenario corpus", corp_detail)
+
+    # 6. Numba compile & simulation check
+    comp_ok = False
+    comp_detail = ""
+    if base_src:
+        for attempt in range(2):
+            try:
+                eng = build_engine(base_src, cfg.cache_dir)
+                if loaded_corpus is not None and len(loaded_corpus) > 0:
+                    x0 = loaded_corpus.X[0]
+                    s0 = int(loaded_corpus.S[0])
+                    r0 = eng.run(Scenario.from_array(x0), s0, role=0)
+                    overlap = abs(x0[5]) < 1.8
+                    rg0 = 30.0 if not overlap else (r0.min_gap if not r0.collided else -r0.impact)
+                    if abs(rg0 - float(loaded_corpus.rg[0])) > 1e-9:
+                        raise RuntimeError(
+                            f"Baseline simulation mismatch against corpus row 0: "
+                            f"{rg0} != {loaded_corpus.rg[0]}"
+                        )
+                else:
+                    scen = Scenario(50.0, 30.0, 0.5, 2.0, 0.7, 0.0, 0.1, 0.05)
+                    eng.run(scen, 1, role=0)
+                comp_ok = True
+                comp_detail = f"engine compiled and verified (cache={cfg.cache_dir.name})"
+                break
+            except (OSError, RuntimeError, ImportError, ValueError) as exc:
+                if fix and attempt == 0 and cfg.cache_dir.exists():
+                    shutil.rmtree(cfg.cache_dir, ignore_errors=True)
+                    continue
+                comp_detail = str(exc)
+                break
+    else:
+        comp_detail = "skipped (no baseline controller source)"
+    _report(comp_ok, "Numba engine compile", comp_detail)
+
+    if all_ok:
+        typer.secho("All diagnostics passed.", fg=typer.colors.GREEN)
+        raise typer.Exit(code=0)
+
+    typer.secho("One or more diagnostics failed.", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=exit_err)
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option("--host", help="Bind host address.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Bind TCP port.")] = 8000,
+    repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
+    corpus: Annotated[Path | None, typer.Option("--corpus", help="Corpus .npz path.")] = None,
+) -> None:
+    """Start the OTA-Gate FastAPI REST/SSE server."""
+    from otagate.service.api import create_app
+
+    repo_root = _resolve_repo_root(repo)
+    application = create_app(repo_root=repo_root, corpus_path=corpus)
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    uvicorn.run(application, host=host, port=port)
+
+
+if __name__ == "__main__":
+    app()

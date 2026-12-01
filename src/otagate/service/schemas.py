@@ -159,3 +159,172 @@ GateEvent = Annotated[
     | VerdictEvent,
     Field(discriminator="type"),
 ]
+
+
+SIMULATOR_DISCLAIMER = "Simulated: kinematic AEB model (not CARLA)"
+
+
+class HealthResponse(BaseModel):
+    """API health and environment version summary."""
+
+    status: str
+    simulator_label: str = SIMULATOR_DISCLAIMER
+    versions: dict[str, str]
+    corpus_available: bool
+    repo_root: str
+
+
+class ReleaseInfo(BaseModel):
+    """Metadata and static diff risk assessment for a repository release ref."""
+
+    ref: str
+    sha: str
+    subject: str
+    blocks: list[str]
+    score: float
+    tier: int
+    budget: int
+    group: str
+
+
+class GateRunRequest(BaseModel):
+    """Request payload to start a gate evaluation run."""
+
+    base: str = "baseline"
+    head: str
+    seed: int = 1
+    budget: int | None = Field(default=None, ge=1, le=10000)
+    pace_ms: int = Field(default=0, ge=0, le=2000)
+    full: bool = False
+
+
+class GateRunCreateResponse(BaseModel):
+    """Response returned when a gate run is created or retrieved from cache."""
+
+    gate_run_id: str
+    status: str
+    cached: bool = False
+
+
+class GateRunSummary(BaseModel):
+    """Summary of an active or completed gate run."""
+
+    gate_run_id: str
+    status: Literal["running", "completed", "failed"]
+    base: str
+    head: str
+    base_sha: str
+    head_sha: str
+    seed: int
+    verdict: Literal["GO", "NO-GO"] | None = None
+    tier: int | None = None
+    budget: int | None = None
+    risk_score: float | None = None
+    runs: int = 0
+    first_failure_run: int | None = None
+    blocks: list[str] = Field(default_factory=list)
+    coverage: CoverageDict | None = None
+    evidence_dir: str | None = None
+    evidence_id: str | None = None
+    simulator_label: str = SIMULATOR_DISCLAIMER
+    error: str | None = None
+
+
+class ReplayVerifyResponse(BaseModel):
+    """Response payload for deterministic counterexample replay verification."""
+
+    success: bool
+    status: str
+    counterexample_index: int
+    differences: list[str] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class TraceResponse(BaseModel):
+    """Trajectory trace arrays for counterexample replay visualization."""
+
+    role: Literal["baseline", "candidate", "coast"]
+    counterexample_index: int
+    length: int
+    full_length: int
+    downsampled: bool
+    simulator_label: str = SIMULATOR_DISCLAIMER
+    t: list[float]
+    ego_x: list[float]
+    lead_x: list[float]
+    ego_v: list[float]
+    lead_v: list[float]
+    gap: list[float]
+    decel_cmd: list[float]
+    decel_applied: list[float]
+    brake_on: list[int]
+    a_req: list[float]
+    track_ok: list[int]
+    min_gap: float | None = None
+    collided: bool | None = None
+    impact: float | None = None
+    peak_decel: float | None = None
+
+
+class ImpactGraphNode(BaseModel):
+    """Node entry for the declarative safety impact graph."""
+
+    id: str
+    kind: Literal["block", "signal", "requirement", "hazard"]
+    label: str
+    description: str | None = None
+    criticality: int | None = None
+    severity: str | None = None
+
+
+class ImpactGraphEdge(BaseModel):
+    """Directed edge connecting nodes in the safety impact graph."""
+
+    source: str
+    target: str
+
+
+class ImpactGraphResponse(BaseModel):
+    """Full declarative safety impact graph payload."""
+
+    nodes: list[ImpactGraphNode]
+    edges: list[ImpactGraphEdge]
+    criticalities: dict[str, int]
+    assumptions_note: str = "Weights and thresholds are placeholders for a real hazard analysis."
+
+
+class ExperimentSummaryRow(BaseModel):
+    """Single aggregated row read from results/summary.csv."""
+
+    set: str
+    N: int
+    method: str
+    rate: float
+    lo: float
+    hi: float
+
+
+class ArtifactFileMeta(BaseModel):
+    """Provenance metadata for a precomputed experiment artifact."""
+
+    path: str
+    sha256: str
+    modified_at: str
+
+
+class ExperimentSummaryResponse(BaseModel):
+    """Aggregated experimental evaluation results loaded from disk."""
+
+    summary_rows: list[ExperimentSummaryRow]
+    stream: dict[str, Any] | None = None
+    sensitivity: dict[str, Any] | None = None
+    files: list[ArtifactFileMeta] = Field(default_factory=list)
+    simulator_label: str = SIMULATOR_DISCLAIMER
+
+
+class StatusResponse(BaseModel):
+    """Honesty inventory of implemented versus planned capabilities."""
+
+    implemented: list[str]
+    planned: list[str]
+    source_file: str
