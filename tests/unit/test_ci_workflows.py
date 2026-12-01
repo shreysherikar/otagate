@@ -28,6 +28,7 @@ def test_ota_gate_workflow_schema_and_contract() -> None:
 
     assert doc["name"] == "ota-gate"
     assert "pull_request" in doc["on"]
+    assert "pull_request_target" not in doc["on"]
     assert "workflow_dispatch" in doc["on"]
     assert doc["permissions"] == {"contents": "read", "pull-requests": "write"}
 
@@ -36,10 +37,16 @@ def test_ota_gate_workflow_schema_and_contract() -> None:
     commands_list = job["steps"]
     assert isinstance(commands_list, list) and len(commands_list) >= 8
 
-    # Verify merge-base computation, cache, doctor/corpus checks, and fork-safe summary fallback
+    # Verify merge-base computation, cache key (OS, py, numba, src+firmware), and PR provenance
     assert "fetch-depth: 0" in raw_text
     assert "git merge-base" in raw_text
     assert ".otagate_cache" in raw_text
+    assert "${{ runner.os }}" in raw_text
+    assert "steps.cache_meta.outputs.py" in raw_text
+    assert "steps.cache_meta.outputs.numba" in raw_text
+    assert "hashFiles('src/**', 'firmware/**')" in raw_text
+    assert "OTAGATE_PR_BASE_SHA" in raw_text
+    assert "OTAGATE_PR_HEAD_SHA" in raw_text
     assert "otagate doctor" in raw_text
     assert "otagate corpus verify" in raw_text
     assert "--format github" in raw_text
@@ -52,7 +59,7 @@ def test_ota_gate_workflow_schema_and_contract() -> None:
 
 
 def test_tests_workflow_schema_and_suites() -> None:
-    """The tests workflow runs lint, type check, pytest (excluding slow repro), and Playwright."""
+    """The tests workflow runs lint, type check, fast tests, experiment repro, and Playwright."""
     wf_path = WORKFLOWS_DIR / "tests.yml"
     assert wf_path.is_file()
     raw_text = wf_path.read_text(encoding="utf-8")
@@ -65,13 +72,14 @@ def test_tests_workflow_schema_and_suites() -> None:
 
     jobs = doc["jobs"]
     assert "lint-and-tests" in jobs
+    assert "experiment-repro" in jobs
     assert "web-and-e2e" in jobs
 
     for required in (
         "ruff check",
         "ruff format --check",
         "mypy src tests",
-        "pytest -q --ignore=tests/integration/test_experiment_repro.py",
+        "pytest -q tests/integration/test_experiment_repro.py",
         "npm run build",
         "npm run test:e2e",
     ):

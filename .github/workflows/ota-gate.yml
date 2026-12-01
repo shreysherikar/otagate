@@ -41,13 +41,18 @@ jobs:
       - name: Install OTA-Gate package
         run: python -m pip install --upgrade pip && pip install -e .
 
+      - name: Identify Python and Numba versions for cache key
+        id: cache_meta
+        run: |
+          python -c "import platform, numba; print(f'py={platform.python_version()}'); print(f'numba={numba.__version__}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache Numba compiled controller binaries
         uses: actions/cache@v4
         with:
           path: .otagate_cache
-          key: ${{ runner.os }}-otagate-numba-${{ hashFiles('firmware/**', 'src/**', 'configs/**') }}
+          key: ${{ runner.os }}-py${{ steps.cache_meta.outputs.py }}-numba${{ steps.cache_meta.outputs.numba }}-${{ hashFiles('src/**', 'firmware/**') }}
           restore-keys: |
-            ${{ runner.os }}-otagate-numba-
+            ${{ runner.os }}-py${{ steps.cache_meta.outputs.py }}-numba${{ steps.cache_meta.outputs.numba }}-
 
       - name: Verify environment health
         run: otagate doctor
@@ -60,6 +65,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DISPATCH_BASE: ${{ inputs.base }}
           DISPATCH_HEAD: ${{ inputs.head }}
           SERVER_URL: ${{ github.server_url }}
@@ -71,6 +78,8 @@ jobs:
             git fetch origin "$PR_BASE_REF" --depth=0 || true
             BASE_REF=$(git merge-base "origin/$PR_BASE_REF" HEAD)
             HEAD_REF="HEAD"
+            export OTAGATE_PR_BASE_SHA="$PR_BASE_SHA"
+            export OTAGATE_PR_HEAD_SHA="$PR_HEAD_SHA"
           else
             BASE_REF="$DISPATCH_BASE"
             HEAD_REF="$DISPATCH_HEAD"

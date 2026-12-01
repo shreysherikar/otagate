@@ -39,8 +39,43 @@ jobs:
       - name: Run mypy type checks
         run: mypy src tests
 
-      - name: Run unit, golden, and integration tests
+      - name: Run unit, golden, and fast integration tests
         run: pytest -q --ignore=tests/integration/test_experiment_repro.py
+
+  experiment-repro:
+    name: experiment-reproduction
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and dev tools
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Identify Python and Numba versions for cache key
+        id: cache_meta
+        run: |
+          python -c "import platform, numba; print(f'py={platform.python_version()}'); print(f'numba={numba.__version__}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Numba compiled controller binaries
+        uses: actions/cache@v4
+        with:
+          path: .otagate_cache
+          key: ${{ runner.os }}-py${{ steps.cache_meta.outputs.py }}-numba${{ steps.cache_meta.outputs.numba }}-${{ hashFiles('src/**', 'firmware/**') }}
+          restore-keys: |
+            ${{ runner.os }}-py${{ steps.cache_meta.outputs.py }}-numba${{ steps.cache_meta.outputs.numba }}-
+
+      - name: Run experiment reproduction suite
+        run: pytest -q tests/integration/test_experiment_repro.py
 
   web-and-e2e:
     name: web-build-and-e2e

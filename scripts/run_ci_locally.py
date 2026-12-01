@@ -9,6 +9,7 @@ codes and PR comment invariants.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,8 @@ def validate_workflows() -> None:
     on_block = ota_doc.get("on", {})
     if "pull_request" not in on_block or "workflow_dispatch" not in on_block:
         raise AssertionError("ota-gate.yml must trigger on pull_request and workflow_dispatch")
+    if "pull_request_target" in on_block:
+        raise AssertionError("ota-gate.yml must use pull_request, never pull_request_target")
 
     perms = ota_doc.get("permissions", {})
     if perms.get("contents") != "read" or perms.get("pull-requests") != "write":
@@ -113,6 +116,12 @@ def validate_workflows() -> None:
 
     for required_fragment in (
         "fetch-depth: 0",
+        "runner.os",
+        "cache_meta.outputs.py",
+        "cache_meta.outputs.numba",
+        "hashFiles('src/**', 'firmware/**')",
+        "OTAGATE_PR_BASE_SHA",
+        "OTAGATE_PR_HEAD_SHA",
         "otagate doctor",
         "otagate corpus verify",
         "--format github",
@@ -131,7 +140,7 @@ def validate_workflows() -> None:
         raise AssertionError("tests.yml must trigger on push and pull_request")
 
     tests_jobs = tests_doc.get("jobs", {})
-    for job_name in ("lint-and-tests", "web-and-e2e"):
+    for job_name in ("lint-and-tests", "experiment-repro", "web-and-e2e"):
         job_cfg = tests_jobs.get(job_name)
         if not isinstance(job_cfg, dict) or not job_cfg.get("steps"):
             raise AssertionError(f"tests.yml missing job or commands: {job_name}")
@@ -140,7 +149,7 @@ def validate_workflows() -> None:
         "ruff check",
         "ruff format --check",
         "mypy src tests",
-        "--ignore=tests/integration/test_experiment_repro.py",
+        "pytest -q tests/integration/test_experiment_repro.py",
         "npm run build",
         "npm run test:e2e",
     ):
@@ -150,9 +159,15 @@ def validate_workflows() -> None:
     print("[ok] Both workflow YAML files passed PyYAML structural & schema validation")
 
 
-def verify_pr_mergeability(otagate_branches: list[str]) -> None:
-    """Verify simulated PR merges of release branches into develop are conflict-free."""
+def create_temp_merge_commits(otagate_branches: list[str]) -> dict[str, tuple[str, str, str]]:
+    """Create dangling merge commits of develop + each release branch (no branches created).
+
+    Returns mapping ``branch -> (develop_sha, branch_sha, merge_commit_sha)``.
+    """
+    dev_sha = _run(["git", "rev-parse", "develop"]).stdout.strip()
+    merges: dict[str, tuple[str, str, str]] = {}
     for branch in otagate_branches:
+        pr_head_sha = _run(["git", "rev-parse", branch]).stdout.strip()
         mb = _run(["git", "merge-base", "develop", branch])
         merge_base_sha = mb.stdout.strip()
         mt = _run(["git", "merge-tree", "--write-tree", "develop", branch], check=False)
@@ -161,7 +176,26 @@ def verify_pr_mergeability(otagate_branches: list[str]) -> None:
                 f"Simulated PR merge conflict for {branch} into develop:\n{mt.stdout}\n{mt.stderr}"
             )
         tree_sha = mt.stdout.strip().splitlines()[0]
-        print(f"[ok] {branch}: merge-base={merge_base_sha[:7]}, conflict-free tree={tree_sha[:7]}")
+        mc_proc = _run(
+            [
+                "git",
+                "commit-tree",
+                tree_sha,
+                "-p",
+                dev_sha,
+                "-p",
+                pr_head_sha,
+                "-m",
+                f"ci-sim: merge {branch} into develop",
+            ]
+        )
+        merge_commit_sha = mc_proc.stdout.strip()
+        merges[branch] = (dev_sha, pr_head_sha, merge_commit_sha)
+        print(
+            f"[ok] {branch}: merge-base={merge_base_sha[:7]}, "
+            f"tree={tree_sha[:7]}, temp_merge={merge_commit_sha[:7]}"
+        )
+    return merges
 
 
 def _build_pr_comment_body(pr_comment_md: str, stderr_log: str, exit_code: int) -> str:
@@ -188,8 +222,27 @@ def _build_pr_comment_body(pr_comment_md: str, stderr_log: str, exit_code: int) 
     return "\n".join(parts)
 
 
-def run_workflow_jobs() -> None:
-    """Execute the ota-gate workflow commands locally against demo refs and error cases."""
+def _extract_gate_summary(events_path: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Read verdict, risk/impact summary, and evidence pack dir from events.jsonl."""
+    impact: dict[str, Any] = {}
+    risk_evt: dict[str, Any] = {}
+    verdict_evt: dict[str, Any] = {}
+    for line in events_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        evt = json.loads(line)
+        etype = evt.get("type")
+        if etype == "impact":
+            impact = evt
+        elif etype == "risk":
+            risk_evt = evt
+        elif etype == "verdict":
+            verdict_evt = evt
+    return impact, risk_evt, str(verdict_evt.get("evidence_dir", ""))
+
+
+def run_workflow_jobs(merges: dict[str, tuple[str, str, str]]) -> None:
+    """Execute the ota-gate workflow commands locally against direct and merge commits."""
     otagate_bin = _resolve_executable("otagate")
 
     doc_proc = _run([otagate_bin, "doctor"])
@@ -209,7 +262,7 @@ def run_workflow_jobs() -> None:
                 "GO",
                 "no regression found within this budget",
                 "No regression found within",
-                "otagate gate --base baseline --head release/r00-refactor",
+                "otagate gate --base",
             ],
             must_not_contain=["otagate replay"],
         ),
@@ -233,67 +286,126 @@ def run_workflow_jobs() -> None:
     with tempfile.TemporaryDirectory(prefix="otagate-local-ci-") as tmp_str:
         tmp_dir = Path(tmp_str)
         for case in scenarios:
-            ev_dir = tmp_dir / case.head.replace("/", "_")
-            ev_dir.mkdir(parents=True, exist_ok=True)
-            events_path = ev_dir / "events.jsonl"
+            if case.head in merges:
+                dev_sha, pr_head_sha, merge_commit_sha = merges[case.head]
+                targets = [
+                    ("direct", "baseline", case.head, []),
+                    (
+                        "merge",
+                        dev_sha,
+                        merge_commit_sha,
+                        ["--pr-base-sha", dev_sha, "--pr-head-sha", pr_head_sha],
+                    ),
+                ]
+            else:
+                targets = [("error", "baseline", case.head, [])]
 
-            proc = _run(
-                [
-                    otagate_bin,
-                    "gate",
-                    "--base",
-                    "baseline",
-                    "--head",
-                    case.head,
-                    "--format",
-                    "github",
-                    "--evidence-dir",
-                    str(ev_dir),
-                    "--events",
-                    str(events_path),
-                ],
-                check=False,
-            )
-            if proc.returncode != case.expected_exit:
-                raise AssertionError(
-                    f"gate {case.head} returned exit {proc.returncode}, "
-                    f"expected {case.expected_exit}.\n"
-                    f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+            direct_summary: tuple[list[str], float, int] | None = None
+            for mode, base_ref, head_ref, extra_flags in targets:
+                ev_dir = tmp_dir / f"{case.head.replace('/', '_')}_{mode}"
+                ev_dir.mkdir(parents=True, exist_ok=True)
+                events_path = ev_dir / "events.jsonl"
+
+                proc = _run(
+                    [
+                        otagate_bin,
+                        "gate",
+                        "--base",
+                        base_ref,
+                        "--head",
+                        head_ref,
+                        "--format",
+                        "github",
+                        "--evidence-dir",
+                        str(ev_dir),
+                        "--events",
+                        str(events_path),
+                        *extra_flags,
+                    ],
+                    check=False,
                 )
-
-            comment_body = _build_pr_comment_body(proc.stdout, proc.stderr, proc.returncode)
-            if "safe" in comment_body.lower():
-                raise AssertionError(
-                    f"Forbidden word 'safe' appeared in PR comment for {case.head}"
-                )
-
-            for fragment in case.must_contain:
-                if fragment not in comment_body:
+                if proc.returncode != case.expected_exit:
                     raise AssertionError(
-                        f"Missing {fragment!r} in PR comment for {case.head}:\n{comment_body}"
-                    )
-            for forbidden in case.must_not_contain:
-                if forbidden in comment_body:
-                    raise AssertionError(
-                        f"Unexpected {forbidden!r} in PR comment for {case.head}:\n{comment_body}"
+                        f"gate ({mode}) {case.head} returned exit {proc.returncode}, "
+                        f"expected {case.expected_exit}.\n"
+                        f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
                     )
 
-            print(
-                f"[ok] gate baseline -> {case.head}: exit={proc.returncode}, "
-                f"comment_len={len(comment_body)}, zero 'safe' substring"
-            )
+                comment_body = _build_pr_comment_body(proc.stdout, proc.stderr, proc.returncode)
+                if "safe" in comment_body.lower():
+                    raise AssertionError(
+                        f"Forbidden word 'safe' appeared in PR comment for {case.head} ({mode})"
+                    )
+
+                for fragment in case.must_contain:
+                    if fragment not in comment_body:
+                        raise AssertionError(
+                            f"Missing {fragment!r} in PR comment for {case.head} ({mode}):\n"
+                            f"{comment_body}"
+                        )
+                for forbidden in case.must_not_contain:
+                    if forbidden in comment_body:
+                        raise AssertionError(
+                            f"Unexpected {forbidden!r} in PR comment for {case.head} ({mode}):\n"
+                            f"{comment_body}"
+                        )
+
+                if mode != "error" and events_path.is_file():
+                    impact, risk_evt, pack_dir = _extract_gate_summary(events_path)
+                    blocks = list(impact.get("blocks", []))
+                    score = float(risk_evt.get("score", 0.0))
+                    verdict_path = Path(pack_dir) / "verdict.json"
+                    verdict_data = json.loads(verdict_path.read_text(encoding="utf-8"))
+                    runs = int(verdict_data["runs"])
+
+                    if mode == "direct":
+                        direct_summary = (blocks, score, runs)
+                    elif mode == "merge":
+                        if direct_summary != (blocks, score, runs):
+                            raise AssertionError(
+                                f"Merge vs direct mismatch for {case.head}: "
+                                f"direct={direct_summary} != merge={(blocks, score, runs)}"
+                            )
+                        prov_data = json.loads(
+                            (Path(pack_dir) / "provenance.json").read_text(encoding="utf-8")
+                        )
+                        if (
+                            prov_data.get("pr_base_sha") != merges[case.head][0]
+                            or prov_data.get("pr_head_sha") != merges[case.head][1]
+                            or prov_data.get("head_sha") != merges[case.head][2]
+                        ):
+                            raise AssertionError(
+                                f"CI provenance mismatch for {case.head}: {prov_data}"
+                            )
+                        if case.expected_exit == 1:
+                            rep_proc = _run([otagate_bin, "replay", pack_dir])
+                            if "REPRODUCED" not in rep_proc.stdout:
+                                raise AssertionError(
+                                    f"Replay failed for merge commit pack {pack_dir}: "
+                                    f"{rep_proc.stdout}"
+                                )
+
+                    print(
+                        f"[ok] gate {mode:6} -> {case.head}: verdict={verdict_data['verdict']} "
+                        f"runs={runs} blocks={blocks} score={score:.1f} exit={proc.returncode}"
+                    )
+                else:
+                    print(
+                        f"[ok] gate {mode:6} -> {case.head}: exit={proc.returncode}, "
+                        f"comment_len={len(comment_body)}, zero 'safe' substring"
+                    )
 
 
 def main() -> int:
     validate_workflows()
-    verify_pr_mergeability(
+    merges = create_temp_merge_commits(
         [
             "release/r00-refactor",
             "release/r11-lowgrip-trigger-floor",
             "release/r05-brake-demand-reduced",
         ]
     )
-    run_workflow_jobs()
+    run_workflow_jobs(merges)
     print("All local CI workflow checks passed.")
     return 0
 
