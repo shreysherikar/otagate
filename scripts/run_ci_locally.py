@@ -175,20 +175,20 @@ def validate_workflows() -> None:
 
 
 def create_temp_merge_commits(otagate_branches: list[str]) -> dict[str, tuple[str, str, str]]:
-    """Create dangling merge commits of develop + each release branch (no branches created).
+    """Create dangling merge commits of HEAD + each release branch (no branches created).
 
-    Returns mapping ``branch -> (develop_sha, branch_sha, merge_commit_sha)``.
+    Returns mapping ``branch -> (head_sha, branch_sha, merge_commit_sha)``.
     """
-    dev_sha = _run(["git", "rev-parse", "develop"]).stdout.strip()
+    dev_sha = _run(["git", "rev-parse", "HEAD"]).stdout.strip()
     merges: dict[str, tuple[str, str, str]] = {}
     for branch in otagate_branches:
         pr_head_sha = _run(["git", "rev-parse", branch]).stdout.strip()
-        mb = _run(["git", "merge-base", "develop", branch])
+        mb = _run(["git", "merge-base", "HEAD", branch])
         merge_base_sha = mb.stdout.strip()
-        mt = _run(["git", "merge-tree", "--write-tree", "develop", branch], check=False)
+        mt = _run(["git", "merge-tree", "--write-tree", "HEAD", branch], check=False)
         if mt.returncode != 0:
             raise AssertionError(
-                f"Simulated PR merge conflict for {branch} into develop:\n{mt.stdout}\n{mt.stderr}"
+                f"Simulated PR merge conflict for {branch} into HEAD:\n{mt.stdout}\n{mt.stderr}"
             )
         tree_sha = mt.stdout.strip().splitlines()[0]
         mc_proc = _run(
@@ -201,7 +201,7 @@ def create_temp_merge_commits(otagate_branches: list[str]) -> dict[str, tuple[st
                 "-p",
                 pr_head_sha,
                 "-m",
-                f"ci-sim: merge {branch} into develop",
+                f"ci-sim: merge {branch} into HEAD",
             ]
         )
         merge_commit_sha = mc_proc.stdout.strip()

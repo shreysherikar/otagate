@@ -322,7 +322,7 @@ def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
     from otagate.gate.replay import replay
 
     dev_sha = subprocess.check_output(
-        ["git", "rev-parse", "develop"], cwd=str(REPO_ROOT), text=True
+        ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), text=True
     ).strip()
     pr_head_sha = subprocess.check_output(
         ["git", "rev-parse", "release/r11-lowgrip-trigger-floor"], cwd=str(REPO_ROOT), text=True
