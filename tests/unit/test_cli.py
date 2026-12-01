@@ -270,3 +270,46 @@ def test_cli_doctor_and_corpus_verify() -> None:
     ver = runner.invoke(app, ["corpus", "verify", "--repo", str(REPO_ROOT)])
     assert ver.exit_code == 0, ver.output
     assert "Corpus verified:" in ver.output
+
+
+def test_cli_gate_github_markdown_never_claims_safe_and_handles_go_nogo(tmp_path: Path) -> None:
+    """GitHub PR comments never contain 'safe' and follow GO/NO-GO reproduction rules."""
+    for head_ref, expected_exit in [
+        ("release/r00-refactor", 0),
+        ("release/r11-lowgrip-trigger-floor", 1),
+        ("release/r05-brake-demand-reduced", 1),
+    ]:
+        ev_dir = tmp_path / head_ref.replace("/", "_")
+        res = runner.invoke(
+            app,
+            [
+                "gate",
+                "--base",
+                "baseline",
+                "--head",
+                head_ref,
+                "--format",
+                "github",
+                "--evidence-dir",
+                str(ev_dir),
+                "--repo",
+                str(REPO_ROOT),
+            ],
+        )
+        assert res.exit_code == expected_exit, res.output
+        assert "safe" not in res.output.lower(), f"Forbidden word 'safe' in output for {head_ref}"
+        assert "Simulated: kinematic AEB model (not CARLA)" in res.output
+        assert "**Tier " in res.output
+
+        if expected_exit == 0:
+            assert "### OTA-Gate: GO" in res.output
+            assert "No regression found within" in res.output
+            assert "no regression found within this budget" in res.output
+            assert f"otagate gate --base baseline --head {head_ref} --seed" in res.output
+            assert "otagate replay" not in res.output
+        else:
+            assert "### OTA-Gate: NO-GO" in res.output
+            assert (
+                "| Requirement | Criticality | Distance | Via Block | Contribution |" in res.output
+            )
+            assert "otagate replay" in res.output

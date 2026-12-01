@@ -1,0 +1,86 @@
+"""Unit checks for GitHub Actions workflow definitions and local CI validation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+
+
+def _normalize_yaml(raw: Any) -> Any:
+    if isinstance(raw, dict):
+        return {("on" if k is True else str(k)): _normalize_yaml(v) for k, v in raw.items()}
+    if isinstance(raw, list):
+        return [_normalize_yaml(item) for item in raw]
+    return raw
+
+
+def test_ota_gate_workflow_schema_and_contract() -> None:
+    """The ota-gate workflow defines full-history checkout, fork fallback, artifacts, and exit check."""
+    wf_path = WORKFLOWS_DIR / "ota-gate.yml"
+    assert wf_path.is_file()
+    raw_text = wf_path.read_text(encoding="utf-8")
+    doc = _normalize_yaml(yaml.safe_load(raw_text))
+
+    assert doc["name"] == "ota-gate"
+    assert "pull_request" in doc["on"]
+    assert "workflow_dispatch" in doc["on"]
+    assert doc["permissions"] == {"contents": "read", "pull-requests": "write"}
+
+    job = doc["jobs"]["ota-gate"]
+    assert job["runs-on"] == "ubuntu-latest"
+    commands_list = job["steps"]
+    assert isinstance(commands_list, list) and len(commands_list) >= 8
+
+    # Verify merge-base computation, cache, doctor/corpus checks, and fork-safe summary fallback
+    assert "fetch-depth: 0" in raw_text
+    assert "git merge-base" in raw_text
+    assert ".otagate_cache" in raw_text
+    assert "otagate doctor" in raw_text
+    assert "otagate corpus verify" in raw_text
+    assert "--format github" in raw_text
+    assert "<!-- otagate-pr-comment -->" in raw_text
+    assert "GITHUB_STEP_SUMMARY" in raw_text
+    assert "actions/upload-artifact@v4" in raw_text
+    assert "if: always()" in raw_text
+    assert "actions/github-script@v7" in raw_text
+    assert "no regression found within budget" in raw_text
+
+
+def test_tests_workflow_schema_and_suites() -> None:
+    """The tests workflow runs lint, type check, pytest (excluding slow repro), and Playwright."""
+    wf_path = WORKFLOWS_DIR / "tests.yml"
+    assert wf_path.is_file()
+    raw_text = wf_path.read_text(encoding="utf-8")
+    doc = _normalize_yaml(yaml.safe_load(raw_text))
+
+    assert doc["name"] == "tests"
+    assert "push" in doc["on"]
+    assert "pull_request" in doc["on"]
+    assert doc["permissions"] == {"contents": "read"}
+
+    jobs = doc["jobs"]
+    assert "lint-and-tests" in jobs
+    assert "web-and-e2e" in jobs
+
+    for required in (
+        "ruff check",
+        "ruff format --check",
+        "mypy src tests",
+        "pytest -q --ignore=tests/integration/test_experiment_repro.py",
+        "npm run build",
+        "npm run test:e2e",
+    ):
+        assert required in raw_text
+
+
+def test_ci_artifacts_and_scripts_present() -> None:
+    """Architecture ADR, demo PR docs/script, and local CI runner exist cleanly."""
+    assert (REPO_ROOT / "docs" / "adr" / "0003-ci-gate-architecture.md").is_file()
+    assert (REPO_ROOT / "scripts" / "make_demo_prs.md").is_file()
+    assert (REPO_ROOT / "scripts" / "open_demo_prs.sh").is_file()
+    assert (REPO_ROOT / "scripts" / "run_ci_locally.py").is_file()
