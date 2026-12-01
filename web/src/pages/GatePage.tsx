@@ -320,7 +320,14 @@ export function GatePage({
         <div className="grid-2">
           <CoveragePanel coverage={gateState.coverage} />
           {gateState.verdict && gateState.runId && (
-            <EvidencePanel runId={gateState.runId} evidenceId={evidenceIdFromVerdict} />
+            <EvidencePanel
+              runId={gateState.runId}
+              evidenceId={evidenceIdFromVerdict}
+              verdict={gateState.verdict.verdict}
+              baseRef={gateState.started?.base ?? "baseline"}
+              headRef={gateState.started?.head ?? effectiveHead}
+              seed={gateState.started?.seed ?? seed}
+            />
           )}
         </div>
       )}

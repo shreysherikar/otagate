@@ -68,11 +68,20 @@ def test_golden_anchor_r11_reproduction(gate):
     assert (ce_dir / "plot.svg").exists()
     assert (ce_dir / "shrunk.json").exists()
 
-    # Verify report.html has no external URLs
+    # Verify report.html has no external URLs and reflects calibrated disclaimer + replay command
     html_content = (ev_dir / "report.html").read_text(encoding="utf-8")
     assert not re.search(r"https?://", html_content), (
         "report.html must contain no external network links"
     )
+    assert (
+        "fixed actuator transport delay (configured constant, not calibrated against a real vehicle)"
+        in html_content
+    )
+    assert "calibrated actuator transport delay" not in html_content
+    assert "--counterexample 1" in html_content
+    repro_md = (ev_dir / "REPRODUCE.md").read_text(encoding="utf-8")
+    assert "otagate replay " in repro_md
+    assert "--counterexample 1" in repro_md
 
     # Verify replay succeeds
     res_replay = replay(ev_dir)
@@ -94,6 +103,26 @@ def test_refactor_r00_produces_go(gate):
     cov_evt = [e for e in events if getattr(e, "type", "") == "coverage"][-1]
     assert cov_evt.coverage.behaviour_differed_from_baseline == 0
     assert cov_evt.coverage.runs == 20
+
+    ev_dir = Path(verdict.evidence_dir)
+    html_content = (ev_dir / "report.html").read_text(encoding="utf-8")
+    repro_md = (ev_dir / "REPRODUCE.md").read_text(encoding="utf-8")
+
+    assert (
+        "fixed actuator transport delay (configured constant, not calibrated against a real vehicle)"
+        in html_content
+    )
+    assert "calibrated actuator transport delay" not in html_content
+    assert "No violation of REQ-AEB-01 or REQ-AEB-02 found within this budget." in html_content
+    assert "All safety criteria satisfied within budget" not in html_content
+
+    expected_gate_cmd = "otagate gate --base baseline --head release/r00-refactor --seed 1"
+    assert expected_gate_cmd in html_content
+    assert expected_gate_cmd in repro_md
+    assert "--counterexample" not in html_content
+    assert "--counterexample" not in repro_md
+    assert "otagate replay" not in html_content
+    assert "otagate replay" not in repro_md
 
 
 def test_replay_does_not_modify_working_tree(gate, tmp_path):

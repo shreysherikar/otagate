@@ -43,6 +43,14 @@ test.describe("OTA-Gate Web UI", () => {
     expect(bannerText.toLowerCase()).not.toContain("safe");
 
     await expect(page.getByTestId("counter-runs")).toHaveText("20 / 20");
+
+    // GO verdict reproduction must show otagate gate command, never replay --counterexample
+    const reproPre = page.getByLabel("Local reproduce commands");
+    await expect(reproPre).toContainText(
+      "otagate gate --base baseline --head release/r00-refactor --seed 1",
+    );
+    await expect(reproPre).not.toContainText("--counterexample");
+    await expect(reproPre).not.toContainText("otagate replay");
   });
 
   test("(b, c) r11 shows NO-GO at run 39, draws replay canvas, scrubs, downloads evidence zip, and re-verifies", async ({

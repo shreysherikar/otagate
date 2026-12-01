@@ -297,6 +297,15 @@ def test_api_aborted_sse_client_does_not_kill_run(client: TestClient) -> None:
     assert verify_go.status_code == 200
     assert verify_go.json()["status"] == "NO_COUNTEREXAMPLE"
 
+    go_files = client.get(f"/api/evidence/{run_id}/files")
+    assert go_files.status_code == 200
+    go_meta = go_files.json()
+    assert go_meta["reproduce_commands"] == [
+        "otagate gate --base baseline --head release/r00-refactor --seed 1"
+    ]
+    assert "--counterexample" not in go_meta["reproduce_md"]
+    assert "otagate replay" not in go_meta["reproduce_md"]
+
 
 def test_api_evidence_files_and_shrunk_endpoints(client: TestClient) -> None:
     """Validate /files and /shrunk for valid evidence packs, 404 unknown id, and 400 malformed id."""

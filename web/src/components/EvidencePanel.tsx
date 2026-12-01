@@ -6,6 +6,10 @@ import type { EvidenceMetadataResponse, ReplayVerifyResponse } from "../api/type
 interface EvidencePanelProps {
   runId: string;
   evidenceId: string | null;
+  verdict: "GO" | "NO-GO";
+  baseRef?: string | null;
+  headRef?: string | null;
+  seed?: number | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -14,7 +18,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function EvidencePanel({ runId, evidenceId }: EvidencePanelProps) {
+export function EvidencePanel({
+  runId,
+  evidenceId,
+  verdict,
+  baseRef,
+  headRef,
+  seed,
+}: EvidencePanelProps) {
   const [meta, setMeta] = useState<EvidenceMetadataResponse | null>(null);
   const [verifyState, setVerifyState] = useState<ReplayVerifyResponse | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -52,10 +63,23 @@ export function EvidencePanel({ runId, evidenceId }: EvidencePanelProps) {
     }
   };
 
+  const gateFallbackCmd = `otagate gate --base ${
+    baseRef ?? String(meta?.provenance?.base_ref ?? "baseline")
+  } --head ${headRef ?? String(meta?.provenance?.head_ref ?? "")} --seed ${
+    seed ?? (typeof meta?.provenance?.seed === "number" ? meta.provenance.seed : 1)
+  }`;
+
+  const serverCmds =
+    verdict === "GO"
+      ? (meta?.reproduce_commands ?? []).filter((cmd) => cmd.startsWith("otagate gate "))
+      : (meta?.reproduce_commands ?? []);
+
   const reproText =
-    meta && meta.reproduce_commands.length > 0
-      ? meta.reproduce_commands.join("\n")
-      : `otagate replay evidence/${effectiveId} --counterexample 1`;
+    serverCmds.length > 0
+      ? serverCmds.join("\n")
+      : verdict === "GO"
+        ? gateFallbackCmd
+        : `otagate replay evidence/${effectiveId} --counterexample 1`;
 
   const handleCopyCmd = async () => {
     try {

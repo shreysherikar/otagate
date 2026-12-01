@@ -747,7 +747,7 @@ def create_app(
             repro_md = repro_file.read_text(encoding="utf-8")
             for line in repro_md.splitlines():
                 stripped = line.strip()
-                if stripped.startswith("otagate replay "):
+                if stripped.startswith(("otagate replay ", "otagate gate ")):
                     repro_cmds.append(stripped)
 
         return EvidenceMetadataResponse(

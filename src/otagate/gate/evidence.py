@@ -229,29 +229,39 @@ def write_evidence_pack(
         f"**RNG Seed:** `{seed}`",
         f"**Verdict:** `{verdict}`",
         "",
-        "## Replay Counterexamples",
     ]
-    for idx in range(1, len(counterexamples) + 1):
+    if verdict == "GO" or not counterexamples:
         reproduce_lines.extend(
             [
-                f"### Replay Counterexample #{idx}",
+                "## Reproduce Gate Run",
                 "```bash",
-                f"otagate replay {evidence_dir.as_posix()} --counterexample {idx}",
+                f"otagate gate --base {base_ref} --head {head_ref} --seed {seed}",
                 "```",
             ]
         )
-    reproduce_lines.extend(
-        [
-            "",
-            "## Programmatic Replay Verification",
-            "```python",
-            "from otagate.gate.replay import replay",
-            f"res = replay('{evidence_dir.as_posix()}', counterexample_index=1)",
-            "assert res.success",
-            "print(res.status)  # REPRODUCED",
-            "```",
-        ]
-    )
+    else:
+        reproduce_lines.append("## Replay Counterexamples")
+        for idx in range(1, len(counterexamples) + 1):
+            reproduce_lines.extend(
+                [
+                    f"### Replay Counterexample #{idx}",
+                    "```bash",
+                    f"otagate replay {evidence_dir.as_posix()} --counterexample {idx}",
+                    "```",
+                ]
+            )
+        reproduce_lines.extend(
+            [
+                "",
+                "## Programmatic Replay Verification",
+                "```python",
+                "from otagate.gate.replay import replay",
+                f"res = replay('{evidence_dir.as_posix()}', counterexample_index=1)",
+                "assert res.success",
+                "print(res.status)  # REPRODUCED",
+                "```",
+            ]
+        )
     with open(evidence_dir / "REPRODUCE.md", "w", encoding="utf-8") as f:
         f.write("\n".join(reproduce_lines) + "\n")
 
@@ -273,6 +283,7 @@ def write_evidence_pack(
         counterexamples=counterexamples,
         svg_plots=svg_plots,
         evidence_dir_name=evidence_dir.name,
+        seed=seed,
     )
     with open(evidence_dir / "report.html", "w", encoding="utf-8") as f:
         f.write(report_html)
@@ -295,6 +306,7 @@ def build_report_html(
     counterexamples: list[dict[str, Any]],
     svg_plots: list[tuple[int, str]],
     evidence_dir_name: str,
+    seed: int = 1,
 ) -> str:
     """Render self-contained HTML report with inline styles and inline SVG."""
     verdict_color = "#2e7d32" if verdict == "GO" else "#c62828"
@@ -379,7 +391,15 @@ def build_report_html(
     ce_html = (
         "\n".join(ce_sections)
         if ce_sections
-        else "<p class='clean-note'>No counterexamples detected. All safety criteria satisfied within budget.</p>"
+        else "<p class='clean-note'>No counterexamples detected. No violation of REQ-AEB-01 or REQ-AEB-02 found within this budget.</p>"
+    )
+    repro_command_block = (
+        f"otagate gate --base {base_ref} --head {head_ref} --seed {seed}"
+        if verdict == "GO" or not counterexamples
+        else "\n".join(
+            f"otagate replay evidence/{evidence_dir_name} --counterexample {idx}"
+            for idx in range(1, len(counterexamples) + 1)
+        )
     )
 
     return f"""<!DOCTYPE html>
@@ -462,12 +482,12 @@ def build_report_html(
   </table>
 
   <h2>4. Reproduction Commands</h2>
-  <pre style="background: #f3f4f6; padding: 12px; border-radius: 6px; font-size: 13px;"><code>otagate replay evidence/{evidence_dir_name} --counterexample 1</code></pre>
+  <pre style="background: #f3f4f6; padding: 12px; border-radius: 6px; font-size: 13px;"><code>{repro_command_block}</code></pre>
 
   <div class="assumptions">
     <strong>Model Assumptions &amp; Verification Scope:</strong>
     <ul>
-      <li>Longitudinal kinematic point-mass simulation with calibrated actuator transport delay and jerk rate limit.</li>
+      <li>Longitudinal kinematic point-mass simulation with fixed actuator transport delay (configured constant, not calibrated against a real vehicle) and jerk rate limit.</li>
       <li>Sensor model incorporates Gaussian noise and stochastic dropout probability over straight-path ODD.</li>
       <li>Differential oracle checks collision avoidance (REQ-AEB-01) and false activation resistance (REQ-AEB-02).</li>
       <li>A <code>GO</code> verdict signifies that no behavioral regression was found within the allocated scenario budget. It does not constitute formal proof of the absence of defects.</li>
