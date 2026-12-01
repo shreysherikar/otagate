@@ -31,6 +31,9 @@ from fastapi.staticfiles import StaticFiles
 from otagate.corpus.corpus import Corpus
 from otagate.diff.astmap import ControllerASTMapper
 from otagate.diff.gitdiff import changed_files
+from otagate.experiments.coverage import run_coverage_report
+from otagate.experiments.race import list_race_faults, race, run_race_batch
+from otagate.experiments.runner import HAND_BRANCHES, ExperimentHarness
 from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
 from otagate.gate.evidence import compute_file_hash
@@ -40,6 +43,7 @@ from otagate.risk.score import TierConfig, risk
 from otagate.service.schemas import (
     SIMULATOR_DISCLAIMER,
     ArtifactFileMeta,
+    CoverageComparisonResponse,
     CoverageDict,
     CoverageEvent,
     DiffEvent,
@@ -55,6 +59,15 @@ from otagate.service.schemas import (
     ImpactGraphEdge,
     ImpactGraphNode,
     ImpactGraphResponse,
+    RaceBatchRequest,
+    RaceBatchResponse,
+    RaceBatchSeedResult,
+    RaceEvent,
+    RaceFaultInfo,
+    RaceStartRequest,
+    RaceStartResponse,
+    RaceSummaryEvent,
+    RaceTickEvent,
     ReleaseInfo,
     ReplayVerifyResponse,
     RiskEvent,
@@ -276,6 +289,21 @@ class GateRunRecord:
     elapsed_ms: float | None = None
 
 
+@dataclass
+class RaceRecord:
+    """In-memory record and synchronization primitives for a lockstep race."""
+
+    race_id: str
+    fault_id: int
+    methods: tuple[str, str]
+    budget: int
+    seeds: tuple[int, int]
+    status: Literal["running", "completed", "failed"] = "running"
+    error: str | None = None
+    events: list[RaceEvent] = field(default_factory=list)
+    condition: threading.Condition = field(default_factory=threading.Condition)
+
+
 class RunManager:
     """Manages active/cached gate runs and loads shared read-only corpus lazily."""
 
@@ -285,8 +313,11 @@ class RunManager:
         self.cfg = cfg
         self._lock = threading.Lock()
         self._runs: dict[str, GateRunRecord] = {}
+        self._races: dict[str, RaceRecord] = {}
         self._cache: dict[tuple[str, str, int, int | None, bool], str] = {}
         self._corpus: Corpus | None = None
+        self._harness: ExperimentHarness | None = None
+        self._coverage_cache: dict[str, dict[str, float]] | None = None
         self._releases_cache_key: tuple[str, tuple[tuple[str, str], ...]] | None = None
         self._releases_cache_val: list[ReleaseInfo] | None = None
 
@@ -306,6 +337,119 @@ class RunManager:
         """Retrieve a gate run record by ID."""
         with self._lock:
             return self._runs.get(run_id)
+
+    def get_harness(self) -> ExperimentHarness:
+        """Build and cache the experiment harness backed by compiled release engines."""
+        corpus = self.get_corpus()
+        automut_path = self.repo_root / "golden" / "automut_screen.json"
+        if not automut_path.is_file():
+            raise HTTPException(
+                status_code=503,
+                detail=f"Auto-mutant catalogue not found: {automut_path}",
+            )
+        with self._lock:
+            if self._harness is None:
+                self._harness = ExperimentHarness(
+                    repo_root=self.repo_root,
+                    cache_dir=self.cfg.cache_dir,
+                    corpus=corpus,
+                    automut_path=automut_path,
+                )
+            return self._harness
+
+    def get_race(self, race_id: str) -> RaceRecord | None:
+        """Retrieve a lockstep race record by ID."""
+        with self._lock:
+            return self._races.get(race_id)
+
+    def validate_fault_id(self, fault_id: int) -> None:
+        """Validate fault_id against configured hand-made and screened auto faults."""
+        harness = self.get_harness()
+        valid_auto = {101 + i for i in range(len(harness.auto_mutants))}
+        if fault_id not in HAND_BRANCHES and fault_id not in valid_auto:
+            raise HTTPException(status_code=400, detail=f"Unknown fault_id: {fault_id}")
+
+    def start_race(self, req: RaceStartRequest) -> RaceStartResponse:
+        """Start an asynchronous lockstep strategy race emitting SSE ticks."""
+        valid_methods = {
+            "random",
+            "ours",
+            "boundary",
+            "ours_wrongdiff",
+            "ours_1500",
+            "suite",
+            "search",
+        }
+        for method in req.methods:
+            if method not in valid_methods:
+                raise HTTPException(status_code=400, detail=f"Unknown strategy: {method}")
+        self.validate_fault_id(req.fault_id)
+        corpus = self.get_corpus()
+        harness = self.get_harness()
+
+        race_id = uuid.uuid4().hex[:12]
+        record = RaceRecord(
+            race_id=race_id,
+            fault_id=req.fault_id,
+            methods=req.methods,
+            budget=req.budget,
+            seeds=req.seeds,
+        )
+        with self._lock:
+            self._races[race_id] = record
+
+        worker = threading.Thread(
+            target=self._execute_race,
+            args=(record, corpus, harness),
+            daemon=True,
+        )
+        worker.start()
+        return RaceStartResponse(race_id=race_id, status="running")
+
+    def _execute_race(
+        self,
+        record: RaceRecord,
+        corpus: Corpus,
+        harness: ExperimentHarness,
+    ) -> None:
+        """Execute lockstep race generator and publish serialized SSE events."""
+        try:
+            for raw_evt in race(
+                fault_id=record.fault_id,
+                corpus=corpus,
+                harness=harness,
+                methods=record.methods,
+                budget=record.budget,
+                seeds=record.seeds,
+            ):
+                evt: RaceEvent
+                if raw_evt["type"] == "race_summary":
+                    evt = RaceSummaryEvent(**raw_evt)
+                else:
+                    evt = RaceTickEvent(**raw_evt)
+                with record.condition:
+                    record.events.append(evt)
+                    record.condition.notify_all()
+            with record.condition:
+                record.status = "completed"
+                record.condition.notify_all()
+        except Exception as exc:  # noqa: BLE001
+            with record.condition:
+                record.status = "failed"
+                record.error = str(exc)
+                record.condition.notify_all()
+
+    def get_coverage_comparison(self) -> dict[str, dict[str, float]]:
+        """Compute and cache empirical scenario coverage comparison (random vs ours)."""
+        corpus = self.get_corpus()
+        harness = self.get_harness()
+        with self._lock:
+            if self._coverage_cache is not None:
+                return self._coverage_cache
+        report = run_coverage_report(corpus=corpus, engine_baseline=harness.engine_baseline)
+        with self._lock:
+            self._coverage_cache = report
+        return report
 
     def list_releases(self) -> list[ReleaseInfo]:
         """List release branches with diffed blocks and risk score against baseline."""
@@ -609,15 +753,12 @@ def create_app(
             error=rec.error,
         )
 
-    @application.get(
-        "/api/gate/runs/{run_id}/events",
-        responses={200: {"model": GateEvent}},
-    )
-    async def stream_gate_events(run_id: str, request: Request) -> StreamingResponse:
-        rec = manager.get(run_id)
-        if rec is None:
-            raise HTTPException(status_code=404, detail=f"Gate run not found: {run_id}")
-
+    def _stream_record_events(
+        rec: Any,
+        request: Request,
+        terminal_cls: type[Any],
+    ) -> StreamingResponse:
+        """Stream ordered Pydantic event models over SSE with Last-Event-ID resume."""
         start_idx = 0
         last_id_hdr = request.headers.get("last-event-id")
         if last_id_hdr is not None:
@@ -626,7 +767,7 @@ def create_app(
             except ValueError:
                 start_idx = 0
 
-        def _wait_for_events(cursor: int) -> tuple[list[tuple[int, GateEvent]], str, str | None]:
+        def _wait_for_events(cursor: int) -> tuple[list[tuple[int, Any]], str, str | None]:
             with rec.condition:
                 while len(rec.events) <= cursor and rec.status == "running":
                     rec.condition.wait(timeout=0.25)
@@ -640,15 +781,15 @@ def create_app(
                     break
 
                 batch, status, err = await anyio.to_thread.run_sync(_wait_for_events, cursor)
-                saw_verdict = False
+                saw_terminal = False
                 for idx, evt in batch:
                     cursor = idx + 1
                     payload = evt.model_dump_json()
                     yield f"id: {idx}\ndata: {payload}\n\n"
-                    if isinstance(evt, VerdictEvent):
-                        saw_verdict = True
+                    if isinstance(evt, terminal_cls):
+                        saw_terminal = True
 
-                if saw_verdict:
+                if saw_terminal:
                     break
 
                 if status == "failed":
@@ -665,6 +806,16 @@ def create_app(
             "X-Accel-Buffering": "no",
         }
         return StreamingResponse(event_generator(), media_type="text/event-stream", headers=headers)
+
+    @application.get(
+        "/api/gate/runs/{run_id}/events",
+        responses={200: {"model": GateEvent}},
+    )
+    async def stream_gate_events(run_id: str, request: Request) -> StreamingResponse:
+        rec = manager.get(run_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Gate run not found: {run_id}")
+        return _stream_record_events(rec, request, VerdictEvent)
 
     @application.post("/api/gate/runs/{run_id}/verify", response_model=ReplayVerifyResponse)
     def verify_gate_run(
@@ -958,6 +1109,77 @@ def create_app(
             stream=stream_data,
             sensitivity=sens_data,
             files=files_meta,
+            simulator_label=SIMULATOR_DISCLAIMER,
+        )
+
+    @application.get("/api/experiments/faults", response_model=list[RaceFaultInfo])
+    def get_race_faults() -> list[RaceFaultInfo]:
+        harness = manager.get_harness()
+        return [RaceFaultInfo(**item) for item in list_race_faults(harness)]
+
+    @application.post("/api/experiments/race", response_model=RaceStartResponse)
+    def start_strategy_race(req: RaceStartRequest) -> RaceStartResponse:
+        return manager.start_race(req)
+
+    @application.get(
+        "/api/experiments/race/{race_id}/events",
+        responses={200: {"model": RaceEvent}},
+    )
+    async def stream_race_events(race_id: str, request: Request) -> StreamingResponse:
+        rec = manager.get_race(race_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail=f"Race not found: {race_id}")
+        return _stream_record_events(rec, request, RaceSummaryEvent)
+
+    @application.post("/api/experiments/race/batch", response_model=RaceBatchResponse)
+    async def execute_race_batch(req: RaceBatchRequest) -> RaceBatchResponse:
+        manager.validate_fault_id(req.fault_id)
+        valid_methods = {
+            "random",
+            "ours",
+            "boundary",
+            "ours_wrongdiff",
+            "ours_1500",
+            "suite",
+            "search",
+        }
+        for method in req.methods:
+            if method not in valid_methods:
+                raise HTTPException(status_code=400, detail=f"Unknown strategy: {method}")
+        corpus = manager.get_corpus()
+        harness = manager.get_harness()
+
+        def _run() -> RaceBatchResponse:
+            t0 = time.perf_counter()
+            out = run_race_batch(
+                fault_id=req.fault_id,
+                corpus=corpus,
+                harness=harness,
+                methods=req.methods,
+                budget=req.budget,
+                n_seeds=req.n_seeds,
+                seed_start=req.seed_start,
+            )
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return RaceBatchResponse(
+                fault_id=out["fault_id"],
+                methods=out["methods"],
+                budget=out["budget"],
+                n_seeds=out["n_seeds"],
+                elapsed_ms=elapsed_ms,
+                results=[RaceBatchSeedResult(**r) for r in out["results"]],
+                caught_rate=out["caught_rate"],
+                median_runs=out["median_runs"],
+                simulator_label=SIMULATOR_DISCLAIMER,
+            )
+
+        return await anyio.to_thread.run_sync(_run)
+
+    @application.get("/api/experiments/coverage", response_model=CoverageComparisonResponse)
+    async def get_experiment_coverage() -> CoverageComparisonResponse:
+        methods_cov = await anyio.to_thread.run_sync(manager.get_coverage_comparison)
+        return CoverageComparisonResponse(
+            methods=methods_cov,
             simulator_label=SIMULATOR_DISCLAIMER,
         )
 

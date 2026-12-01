@@ -356,3 +356,99 @@ class ShrunkScenarioResponse(BaseModel):
     exists: bool
     counterexample_index: int
     data: dict[str, Any] | None = None
+
+
+class RaceFaultInfo(BaseModel):
+    """Selectable fault metadata for lockstep strategy racing."""
+
+    fault_id: int
+    label: str
+    ref: str
+    block: str
+    rare: bool
+    kind: Literal["hand", "auto"]
+    screen_rate: float | None = None
+
+
+class RaceStartRequest(BaseModel):
+    """Payload to start a lockstep race between two scenario strategies."""
+
+    fault_id: int = 11
+    methods: tuple[str, str] = ("random", "ours")
+    budget: int = Field(default=500, ge=1, le=2000)
+    seeds: tuple[int, int] = (3000, 3000)
+
+
+class RaceStartResponse(BaseModel):
+    """Identifier and status of a newly started strategy race."""
+
+    race_id: str
+    status: str
+
+
+class RaceTickEvent(BaseModel):
+    """Single lockstep trial outcome emitted by a strategy lane."""
+
+    type: Literal["race_tick"] = "race_tick"
+    index: int
+    method: str
+    caught: bool
+    source: str
+    req01: bool
+    req02: bool
+
+
+class RaceSummaryEvent(BaseModel):
+    """Final completion summary of a lockstep race."""
+
+    type: Literal["race_summary"] = "race_summary"
+    fault_id: int
+    methods: list[str]
+    budget: int
+    seeds: list[int]
+    first: dict[str, int | None]
+    runs_used: dict[str, int]
+
+
+RaceEvent = Annotated[
+    RaceTickEvent | RaceSummaryEvent,
+    Field(discriminator="type"),
+]
+
+
+class RaceBatchRequest(BaseModel):
+    """Request payload for repeated multi-seed race execution."""
+
+    fault_id: int = 11
+    methods: tuple[str, str] = ("random", "ours")
+    budget: int = Field(default=500, ge=1, le=2000)
+    n_seeds: int = Field(default=40, ge=1, le=60)
+    seed_start: int = 3000
+
+
+class RaceBatchSeedResult(BaseModel):
+    """Per-seed first-detection counts from a batch race."""
+
+    seed: int
+    first: dict[str, int | None]
+
+
+class RaceBatchResponse(BaseModel):
+    """Distribution of detection counts across multiple seeds."""
+
+    fault_id: int
+    methods: list[str]
+    budget: int
+    n_seeds: int
+    elapsed_ms: float
+    results: list[RaceBatchSeedResult]
+    caught_rate: dict[str, float]
+    median_runs: dict[str, float | None]
+    simulator_label: str = SIMULATOR_DISCLAIMER
+
+
+class CoverageComparisonResponse(BaseModel):
+    """Measured scenario distribution comparison between random sampling and ours."""
+
+    methods: dict[str, dict[str, float]]
+    simulator_label: str = SIMULATOR_DISCLAIMER

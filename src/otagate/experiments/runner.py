@@ -8,12 +8,14 @@ from typing import Any
 
 from otagate.corpus.corpus import Corpus, wrong_func
 from otagate.sim.build import Engine, build_engine
-from otagate.sim.oracle import OracleConfig, judge
+from otagate.sim.oracle import Judgement, OracleConfig, judge
+from otagate.sim.scenario import RunResult, Scenario
 from otagate.strategies.base import (
     BoundaryStrategy,
     OursStrategy,
     RandomStrategy,
     SearchStrategy,
+    Strategy,
     SuiteStrategy,
 )
 
@@ -92,21 +94,23 @@ class ExperimentHarness:
         self.mutant_funcs[mid] = func
         return eng, func
 
-    def run_trial(self, method: str, mid: int, seed: int) -> dict[str, Any]:
-        """Execute a single experiment trial matching research/experiment.py."""
-        cand_engine, func = self.get_candidate(mid)
-        budget = 150 if method == "search" else 500
-
-        # Instantiate strategy
-        strategy: Any
+    def build_strategy(
+        self,
+        method: str,
+        mid: int,
+        seed: int,
+        budget: int,
+        func: str,
+    ) -> Strategy:
+        """Instantiate an incremental scenario generation strategy."""
         if method == "suite":
-            strategy = SuiteStrategy(budget=budget)
-        elif method == "random":
-            strategy = RandomStrategy(seed=seed, mid=mid, budget=budget)
-        elif method == "boundary":
-            strategy = BoundaryStrategy(corpus=self.corpus, seed=seed, mid=mid, budget=budget)
-        elif method == "ours":
-            strategy = OursStrategy(
+            return SuiteStrategy(budget=budget)
+        if method == "random":
+            return RandomStrategy(seed=seed, mid=mid, budget=budget)
+        if method == "boundary":
+            return BoundaryStrategy(corpus=self.corpus, seed=seed, mid=mid, budget=budget)
+        if method == "ours":
+            return OursStrategy(
                 corpus=self.corpus,
                 changed_block=func,
                 seed=seed,
@@ -114,8 +118,8 @@ class ExperimentHarness:
                 budget=budget,
                 engine_baseline=self.engine_baseline,
             )
-        elif method == "ours_wrongdiff":
-            strategy = OursStrategy(
+        if method == "ours_wrongdiff":
+            return OursStrategy(
                 corpus=self.corpus,
                 changed_block=wrong_func(func),
                 seed=seed,
@@ -123,8 +127,8 @@ class ExperimentHarness:
                 budget=budget,
                 engine_baseline=self.engine_baseline,
             )
-        elif method == "ours_1500":
-            strategy = OursStrategy(
+        if method == "ours_1500":
+            return OursStrategy(
                 corpus=self.corpus,
                 changed_block=func,
                 seed=seed,
@@ -133,10 +137,46 @@ class ExperimentHarness:
                 corpus_limit=1500,
                 engine_baseline=self.engine_baseline,
             )
-        elif method == "search":
-            strategy = SearchStrategy(changed_block=func, seed=seed, mid=mid, budget=budget)
-        else:
-            raise ValueError(f"Unknown method: {method}")
+        if method == "search":
+            return SearchStrategy(changed_block=func, seed=seed, mid=mid, budget=budget)
+        raise ValueError(f"Unknown method: {method}")
+
+    def evaluate_scenario(
+        self,
+        cand_engine: Engine,
+        scenario: Scenario,
+        noise_seed: int,
+    ) -> Judgement:
+        """Run baseline, candidate, and coasting engines with identical scenario and seed."""
+        x_arr = scenario.as_array()
+        g = self.engine_baseline.run_arr(x_arr, noise_seed, role=0)
+        c = cand_engine.run_arr(x_arr, noise_seed, role=0)
+        n = self.engine_baseline.run_arr(x_arr, noise_seed, role=-1)
+
+        def _to_run_result(arr: Any) -> RunResult:
+            return RunResult(
+                min_gap=float(arr[0]),
+                collided=bool(arr[1]),
+                impact=float(arr[2]),
+                peak_decel=float(arr[3]),
+                m_trig=float(arr[4]),
+                m_gate=float(arr[5]),
+                m_lat=float(arr[6]),
+            )
+
+        return judge(
+            scenario,
+            _to_run_result(g),
+            _to_run_result(c),
+            _to_run_result(n),
+            self.oracle_cfg,
+        )
+
+    def run_trial(self, method: str, mid: int, seed: int) -> dict[str, Any]:
+        """Execute a single experiment trial matching research/experiment.py."""
+        cand_engine, func = self.get_candidate(mid)
+        budget = 150 if method == "search" else 500
+        strategy = self.build_strategy(method=method, mid=mid, seed=seed, budget=budget, func=func)
 
         first_failure: int | None = None
         count = 0
@@ -145,62 +185,12 @@ class ExperimentHarness:
         while not strategy.exhausted():
             scenario, noise_seed, _ = strategy.propose()
             count += 1
-
-            x_arr = scenario.as_array()
-            g = self.engine_baseline.run_arr(x_arr, noise_seed, role=0)
-            c = cand_engine.run_arr(x_arr, noise_seed, role=0)
-            n = self.engine_baseline.run_arr(x_arr, noise_seed, role=-1)
-
-            overlap = abs(x_arr[5]) < self.oracle_cfg.lateral_overlap_threshold
-            req01 = bool(
-                overlap
-                and c[1]
-                and ((not g[1]) or (c[2] > g[2] + self.oracle_cfg.impact_tolerance))
-            )
-            safe_coast = bool(
-                (not n[1]) and (n[0] > self.oracle_cfg.safe_coast_min_gap or not overlap)
-            )
-            req02 = bool(
-                safe_coast
-                and (c[3] > self.oracle_cfg.peak_decel_threshold)
-                and (g[3] <= self.oracle_cfg.peak_decel_threshold)
-            )
-            violated = req01 or req02
+            jdg = self.evaluate_scenario(cand_engine, scenario, noise_seed)
 
             if is_search:
-                from otagate.sim.scenario import RunResult
-
-                r_base = RunResult(
-                    min_gap=float(g[0]),
-                    collided=bool(g[1]),
-                    impact=float(g[2]),
-                    peak_decel=float(g[3]),
-                    m_trig=float(g[4]),
-                    m_gate=float(g[5]),
-                    m_lat=float(g[6]),
-                )
-                r_cand = RunResult(
-                    min_gap=float(c[0]),
-                    collided=bool(c[1]),
-                    impact=float(c[2]),
-                    peak_decel=float(c[3]),
-                    m_trig=float(c[4]),
-                    m_gate=float(c[5]),
-                    m_lat=float(c[6]),
-                )
-                r_coast = RunResult(
-                    min_gap=float(n[0]),
-                    collided=bool(n[1]),
-                    impact=float(n[2]),
-                    peak_decel=float(n[3]),
-                    m_trig=float(n[4]),
-                    m_gate=float(n[5]),
-                    m_lat=float(n[6]),
-                )
-                jdg = judge(scenario, r_base, r_cand, r_coast, self.oracle_cfg)
                 strategy.observe(jdg)
 
-            if violated and first_failure is None:
+            if jdg.violated and first_failure is None:
                 first_failure = count
                 break
 
