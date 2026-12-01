@@ -1,4 +1,4 @@
-"""Integration tests asserting Phase 4 gate acceptance criteria."""
+"""Integration tests for the gate's acceptance criteria."""
 
 import re
 from pathlib import Path
