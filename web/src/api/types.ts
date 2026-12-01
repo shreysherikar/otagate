@@ -14,6 +14,8 @@ export type EvidenceMetadataResponse = components["schemas"]["EvidenceMetadataRe
 export type ShrunkScenarioResponse = components["schemas"]["ShrunkScenarioResponse"];
 export type ExperimentSummaryResponse = components["schemas"]["ExperimentSummaryResponse"];
 export type ExperimentSummaryRow = components["schemas"]["ExperimentSummaryRow"];
+export type NonRareAggregate = components["schemas"]["NonRareAggregate"];
+export type FaultRateStats = components["schemas"]["FaultRateStats"];
 export type StatusResponse = components["schemas"]["StatusResponse"];
 
 export type RaceFaultInfo = components["schemas"]["RaceFaultInfo"];
@@ -24,6 +26,7 @@ export type RaceSummaryEvent = components["schemas"]["RaceSummaryEvent"];
 export type RaceEvent = RaceTickEvent | RaceSummaryEvent;
 export type RaceBatchRequest = components["schemas"]["RaceBatchRequest"];
 export type RaceBatchResponse = components["schemas"]["RaceBatchResponse"];
+export type RaceHeadToHead = components["schemas"]["RaceHeadToHead"];
 export type CoverageComparisonResponse = components["schemas"]["CoverageComparisonResponse"];
 
 export type GateStartedEvent = components["schemas"]["GateStartedEvent"];

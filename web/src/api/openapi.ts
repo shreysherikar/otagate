@@ -493,6 +493,12 @@ export interface components {
         ExperimentSummaryResponse: {
             /** Summary Rows */
             summary_rows: components["schemas"]["ExperimentSummaryRow"][];
+            /** Non Rare Summary */
+            non_rare_summary?: components["schemas"]["NonRareAggregate"][];
+            /** Fault Stats */
+            fault_stats?: {
+                [key: string]: components["schemas"]["FaultRateStats"];
+            };
             /** Stream */
             stream?: {
                 [key: string]: unknown;
@@ -526,6 +532,24 @@ export interface components {
             lo: number;
             /** Hi */
             hi: number;
+        };
+        /**
+         * FaultRateStats
+         * @description Empirical per-fault detection rates read from results/results.json.
+         */
+        FaultRateStats: {
+            /** Fault Id */
+            fault_id: number;
+            /** Rare */
+            rare: boolean;
+            /** N100 Ours */
+            n100_ours: number;
+            /** N100 Random */
+            n100_random: number;
+            /** N500 Ours */
+            n500_ours: number;
+            /** N500 Random */
+            n500_random: number;
         };
         /**
          * GateRunCreateResponse
@@ -757,6 +781,24 @@ export interface components {
             assumptions_note: string;
         };
         /**
+         * NonRareAggregate
+         * @description Aggregate N=100 detection rates computed across non-rare fault subsets.
+         */
+        NonRareAggregate: {
+            /** Set Id */
+            set_id: string;
+            /** Label */
+            label: string;
+            /** Fault Count */
+            fault_count: number;
+            /** Budget */
+            budget: number;
+            /** Rates */
+            rates: {
+                [key: string]: number;
+            };
+        };
+        /**
          * RaceBatchRequest
          * @description Request payload for repeated multi-seed race execution.
          */
@@ -818,6 +860,7 @@ export interface components {
             median_runs: {
                 [key: string]: number | null;
             };
+            head_to_head?: components["schemas"]["RaceHeadToHead"] | null;
             /**
              * Simulator Label
              * @default Simulated: kinematic AEB model (not CARLA)
@@ -858,6 +901,22 @@ export interface components {
             kind: "hand" | "auto";
             /** Screen Rate */
             screen_rate?: number | null;
+        };
+        /**
+         * RaceHeadToHead
+         * @description Seed-by-seed head-to-head detection comparison across a multi-seed batch.
+         */
+        RaceHeadToHead: {
+            /** Earlier Counts */
+            earlier_counts: {
+                [key: string]: number;
+            };
+            /** Ties */
+            ties: number;
+            /** Missed Counts */
+            missed_counts: {
+                [key: string]: number;
+            };
         };
         /**
          * RaceStartRequest

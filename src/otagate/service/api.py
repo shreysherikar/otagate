@@ -32,7 +32,12 @@ from otagate.corpus.corpus import Corpus
 from otagate.diff.astmap import ControllerASTMapper
 from otagate.diff.gitdiff import changed_files
 from otagate.experiments.coverage import run_coverage_report
-from otagate.experiments.race import list_race_faults, race, run_race_batch
+from otagate.experiments.race import (
+    RARE_HAND_FAULT_IDS,
+    list_race_faults,
+    race,
+    run_race_batch,
+)
 from otagate.experiments.runner import HAND_BRANCHES, ExperimentHarness
 from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
@@ -51,6 +56,7 @@ from otagate.service.schemas import (
     EvidenceMetadataResponse,
     ExperimentSummaryResponse,
     ExperimentSummaryRow,
+    FaultRateStats,
     GateEvent,
     GateRunCreateResponse,
     GateRunRequest,
@@ -59,11 +65,13 @@ from otagate.service.schemas import (
     ImpactGraphEdge,
     ImpactGraphNode,
     ImpactGraphResponse,
+    NonRareAggregate,
     RaceBatchRequest,
     RaceBatchResponse,
     RaceBatchSeedResult,
     RaceEvent,
     RaceFaultInfo,
+    RaceHeadToHead,
     RaceStartRequest,
     RaceStartResponse,
     RaceSummaryEvent,
@@ -1104,8 +1112,67 @@ def create_app(
                 sens_data = json.load(f)
             _record_meta(sens_json)
 
+        non_rare_summary: list[NonRareAggregate] = []
+        fault_stats: dict[str, FaultRateStats] = {}
+        results_json = results_dir / "results.json"
+        automut_json = root / "golden" / "automut_screen.json"
+        if results_json.is_file() and automut_json.is_file():
+            with open(results_json, encoding="utf-8") as f:
+                raw_results: list[dict[str, Any]] = json.load(f)
+            with open(automut_json, encoding="utf-8") as f:
+                auto_all: list[dict[str, Any]] = json.load(f)
+            kept_auto = [m for m in auto_all if m.get("screen_rate", 0) >= 0.0002]
+            auto_ids = {101 + i for i in range(len(kept_auto))}
+            auto_rare = {
+                101 + i for i, m in enumerate(kept_auto) if float(m.get("screen_rate", 0)) < 0.01
+            }
+            hand_common = set(range(1, 13)) - set(RARE_HAND_FAULT_IDS)
+            auto_common = auto_ids - auto_rare
+
+            def _subset_rate(fids: set[int], method: str, budget_n: int) -> float:
+                matching = [
+                    r for r in raw_results if r["method"] == method and int(r["mut"]) in fids
+                ]
+                if not matching:
+                    return 0.0
+                hits = sum(
+                    1 for r in matching if r["first"] is not None and int(r["first"]) <= budget_n
+                )
+                return round(hits / len(matching), 6)
+
+            for s_id, s_label, fset in (
+                ("hand_common", "Non-rare hand-made faults", hand_common),
+                ("auto_common", "Non-rare held-out faults", auto_common),
+            ):
+                non_rare_summary.append(
+                    NonRareAggregate(
+                        set_id=s_id,
+                        label=s_label,
+                        fault_count=len(fset),
+                        budget=100,
+                        rates={
+                            m: _subset_rate(fset, m, 100)
+                            for m in ("random", "ours", "ours_wrongdiff", "search")
+                        },
+                    )
+                )
+
+            all_fids = sorted(set(range(1, 13)) | auto_ids)
+            for fid in all_fids:
+                fset = {fid}
+                fault_stats[str(fid)] = FaultRateStats(
+                    fault_id=fid,
+                    rare=(fid in RARE_HAND_FAULT_IDS) or (fid in auto_rare),
+                    n100_ours=_subset_rate(fset, "ours", 100),
+                    n100_random=_subset_rate(fset, "random", 100),
+                    n500_ours=_subset_rate(fset, "ours", 500),
+                    n500_random=_subset_rate(fset, "random", 500),
+                )
+
         return ExperimentSummaryResponse(
             summary_rows=rows,
+            non_rare_summary=non_rare_summary,
+            fault_stats=fault_stats,
             stream=stream_data,
             sensitivity=sens_data,
             files=files_meta,
@@ -1170,6 +1237,7 @@ def create_app(
                 results=[RaceBatchSeedResult(**r) for r in out["results"]],
                 caught_rate=out["caught_rate"],
                 median_runs=out["median_runs"],
+                head_to_head=RaceHeadToHead(**out["head_to_head"]),
                 simulator_label=SIMULATOR_DISCLAIMER,
             )
 

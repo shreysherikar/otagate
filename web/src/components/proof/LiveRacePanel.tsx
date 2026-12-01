@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRaceFaults, runRaceBatch, startRace } from "../../api/client";
 import type {
   ExperimentSummaryRow,
+  FaultRateStats,
+  NonRareAggregate,
   RaceBatchResponse,
   RaceFaultInfo,
   RaceSummaryEvent,
@@ -12,6 +14,8 @@ import type {
 interface LiveRacePanelProps {
   reducedMotion: boolean;
   summaryRows: ExperimentSummaryRow[];
+  nonRareSummary: NonRareAggregate[];
+  faultStats: Record<string, FaultRateStats>;
 }
 
 interface QueuedRound {
@@ -280,11 +284,30 @@ function BatchStripPlot({ batch }: { batch: RaceBatchResponse }) {
         </span>
         <span>Computed in {(batch.elapsed_ms / 1000).toFixed(2)} s across {batch.n_seeds} seeds</span>
       </div>
+
+      {batch.head_to_head && (
+        <p
+          data-testid="batch-head-to-head"
+          style={{ margin: "6px 0 0", color: "var(--text-muted)" }}
+        >
+          Head-to-head ({batch.n_seeds} seeds, budget {batch.budget}): ours detected earlier on{" "}
+          {batch.head_to_head.earlier_counts.ours ?? 0} seeds, random earlier on{" "}
+          {batch.head_to_head.earlier_counts.random ?? 0} seeds, {batch.head_to_head.ties} tie(s);
+          never detected: ours {batch.head_to_head.missed_counts.ours ?? 0}/{batch.n_seeds}, random{" "}
+          {batch.head_to_head.missed_counts.random ?? 0}/{batch.n_seeds}. The advantage is
+          reliability within budget, not speed on every seed.
+        </p>
+      )}
     </div>
   );
 }
 
-export function LiveRacePanel({ reducedMotion, summaryRows }: LiveRacePanelProps) {
+export function LiveRacePanel({
+  reducedMotion,
+  summaryRows,
+  nonRareSummary,
+  faultStats,
+}: LiveRacePanelProps) {
   const [faults, setFaults] = useState<RaceFaultInfo[]>([]);
   const [faultId, setFaultId] = useState<number>(11);
   const [seed, setSeed] = useState<number>(3000);
@@ -517,6 +540,11 @@ export function LiveRacePanel({ reducedMotion, summaryRows }: LiveRacePanelProps
       const row = summaryRows.find((r) => r.set === setId && r.N === 100 && r.method === method);
       return row ? `${(row.rate * 100).toFixed(1)}%` : null;
     };
+    const findCommon = (setId: string, method: string): { pct: string; count: number } | null => {
+      const item = nonRareSummary.find((x) => x.set_id === setId && x.budget === 100);
+      if (!item || item.rates[method] === undefined) return null;
+      return { pct: `${(item.rates[method] * 100).toFixed(1)}%`, count: item.fault_count };
+    };
     return {
       handOurs: findPct("hand_all", "ours"),
       handRand: findPct("hand_all", "random"),
@@ -526,27 +554,57 @@ export function LiveRacePanel({ reducedMotion, summaryRows }: LiveRacePanelProps
       autoRand: findPct("auto_all", "random"),
       autoWrong: findPct("auto_all", "ours_wrongdiff"),
       autoSearch: findPct("auto_all", "search"),
+      hcRand: findCommon("hand_common", "random"),
+      hcOurs: findCommon("hand_common", "ours"),
+      hcWrong: findCommon("hand_common", "ours_wrongdiff"),
+      hcSearch: findCommon("hand_common", "search"),
+      acRand: findCommon("auto_common", "random"),
+      acOurs: findCommon("auto_common", "ours"),
+      acWrong: findCommon("auto_common", "ours_wrongdiff"),
+      acSearch: findCommon("auto_common", "search"),
     };
-  }, [summaryRows]);
+  }, [summaryRows, nonRareSummary]);
 
+  const activeStat = faultStats[String(faultId)] ?? null;
   const randomHit =
     summary?.first.random ?? randomTicks.find((t) => t.caught)?.index ?? null;
   const oursHit = summary?.first.ours ?? oursTicks.find((t) => t.caught)?.index ?? null;
+
+  const faultBadgeText = (() => {
+    const rateSuffix = activeStat
+      ? ` · N=100: ours ${(activeStat.n100_ours * 100).toFixed(1)}% vs random ${(
+          activeStat.n100_random * 100
+        ).toFixed(1)}% · N=500: ours ${(activeStat.n500_ours * 100).toFixed(1)}% vs random ${(
+          activeStat.n500_random * 100
+        ).toFixed(1)}%`
+      : "";
+    if (faultId === 11) {
+      return `r11: 1 of 4 rare hand-made faults${rateSuffix}`;
+    }
+    if (selectedFault?.rare) {
+      return selectedFault.kind === "hand"
+        ? `1 of 4 rare hand-made faults${rateSuffix}`
+        : `1 of 7 rare held-out faults${rateSuffix}`;
+    }
+    if (activeStat) {
+      return `Non-rare fault${rateSuffix}`;
+    }
+    return null;
+  })();
 
   return (
     <section className="card" aria-label="Live strategy race">
       <div className="card-header">
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <h2 className="card-title">Live Strategy Race: Random vs OTA-Gate Near-Miss Replay</h2>
-          <span className="badge badge-amber" data-testid="race-fault-rarity">
-            {faultId === 11
-              ? "r11 is one of 4 rare hand-made faults"
-              : selectedFault?.rare
-                ? selectedFault.kind === "hand"
-                  ? "One of 4 rare hand-made faults"
-                  : "One of 7 rare held-out faults"
-                : "Common fault (smaller gap vs random)"}
-          </span>
+          {faultBadgeText && (
+            <span
+              className={`badge ${faultId === 11 || selectedFault?.rare ? "badge-amber" : "badge-neutral"}`}
+              data-testid="race-fault-rarity"
+            >
+              {faultBadgeText}
+            </span>
+          )}
         </div>
         <span className="badge badge-neutral">Simulated: kinematic AEB model (not CARLA)</span>
       </div>
@@ -685,10 +743,14 @@ export function LiveRacePanel({ reducedMotion, summaryRows }: LiveRacePanelProps
         data-testid="race-context-note"
         style={{ margin: "6px 0 0", color: "var(--text-muted)" }}
       >
-        On non-rare faults the gap between random sampling and ours is smaller:{" "}
-        {summaryStats.handOurs && summaryStats.autoOurs
-          ? `across all 12 hand-made faults (N=100) ours catches ${summaryStats.handOurs} vs random ${summaryStats.handRand}, and across all 26 held-out faults ours catches ${summaryStats.autoOurs} vs random ${summaryStats.autoRand}; wrong-diff control matches ours (${summaryStats.handWrong} / ${summaryStats.autoWrong}, confirming the diff sets budget rather than scenario selection) and surrogate search matches random (${summaryStats.handSearch} / ${summaryStats.autoSearch}).`
-          : "see the aggregate Controls Table below across all 12 hand-made and 26 held-out faults, wrong-diff control, and surrogate search."}
+        {summaryStats.hcRand &&
+        summaryStats.hcOurs &&
+        summaryStats.acRand &&
+        summaryStats.acOurs &&
+        summaryStats.handOurs &&
+        summaryStats.autoOurs
+          ? `Non-rare only at N=100 — ${summaryStats.hcOurs.count} hand-made non-rare: random ${summaryStats.hcRand.pct}, ours ${summaryStats.hcOurs.pct}, wrong-diff ${summaryStats.hcWrong?.pct}, surrogate search ${summaryStats.hcSearch?.pct}; ${summaryStats.acOurs.count} held-out non-rare: random ${summaryStats.acRand.pct}, ours ${summaryStats.acOurs.pct}, wrong-diff ${summaryStats.acWrong?.pct}, surrogate search ${summaryStats.acSearch?.pct}. Across all 12 hand-made faults (N=100): ours ${summaryStats.handOurs} vs random ${summaryStats.handRand} (wrong-diff ${summaryStats.handWrong}, search ${summaryStats.handSearch}); across all 26 held-out faults (N=100): ours ${summaryStats.autoOurs} vs random ${summaryStats.autoRand} (wrong-diff ${summaryStats.autoWrong}, search ${summaryStats.autoSearch}).`
+          : "See the Controls Table below for real aggregate rates across all 12 hand-made and 26 held-out faults, wrong-diff control, and surrogate search."}
       </p>
 
       {batchError && <div className="alert alert-red" style={{ marginTop: 10 }}>{batchError}</div>}

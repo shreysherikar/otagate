@@ -127,3 +127,33 @@ def test_race_batch_40_seeds_matches_golden_r11(race_env: tuple[Corpus, Experime
         assert 3000 <= seed <= 3039
         assert item["first"]["ours"] == golden_r11[("ours", seed)]
         assert item["first"]["random"] == golden_r11[("random", seed)]
+
+    # Head-to-head derived independently from golden/results.json
+    ours_earlier = 0
+    rand_earlier = 0
+    ties = 0
+    ours_missed = 0
+    rand_missed = 0
+    for s in range(3000, 3040):
+        o = golden_r11[("ours", s)]
+        r = golden_r11[("random", s)]
+        if o is None:
+            ours_missed += 1
+        if r is None:
+            rand_missed += 1
+        ov = 501 if o is None else o
+        rv = 501 if r is None else r
+        if ov < rv:
+            ours_earlier += 1
+        elif rv < ov:
+            rand_earlier += 1
+        else:
+            ties += 1
+
+    h2h = batch["head_to_head"]
+    assert h2h["earlier_counts"] == {"ours": ours_earlier, "random": rand_earlier}
+    assert h2h["ties"] == ties
+    assert h2h["missed_counts"] == {"ours": ours_missed, "random": rand_missed}
+    assert h2h["earlier_counts"] == {"ours": 29, "random": 11}
+    assert h2h["ties"] == 0
+    assert h2h["missed_counts"] == {"ours": 0, "random": 9}

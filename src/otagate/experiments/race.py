@@ -193,10 +193,28 @@ def run_race_batch(
 
     caught_rate: dict[str, float] = {}
     median_runs: dict[str, float | None] = {}
+    missed_counts: dict[str, int] = {}
     for method in methods:
         hits = [r["first"][method] for r in results if r["first"][method] is not None]
+        missed_counts[method] = n_seeds - len(hits)
         caught_rate[method] = round(len(hits) / max(1, n_seeds), 4)
         median_runs[method] = float(median(hits)) if hits else None
+
+    m_left, m_right = methods[0], methods[1]
+    left_earlier = 0
+    right_earlier = 0
+    ties = 0
+    for row in results:
+        a = row["first"][m_left]
+        b = row["first"][m_right]
+        a_ord = budget + 1 if a is None else int(a)
+        b_ord = budget + 1 if b is None else int(b)
+        if a_ord < b_ord:
+            left_earlier += 1
+        elif b_ord < a_ord:
+            right_earlier += 1
+        else:
+            ties += 1
 
     return {
         "fault_id": fault_id,
@@ -206,4 +224,9 @@ def run_race_batch(
         "results": results,
         "caught_rate": caught_rate,
         "median_runs": median_runs,
+        "head_to_head": {
+            "earlier_counts": {m_left: left_earlier, m_right: right_earlier},
+            "ties": ties,
+            "missed_counts": missed_counts,
+        },
     }

@@ -315,10 +315,33 @@ class ArtifactFileMeta(BaseModel):
     modified_at: str
 
 
+class NonRareAggregate(BaseModel):
+    """Aggregate N=100 detection rates computed across non-rare fault subsets."""
+
+    set_id: str
+    label: str
+    fault_count: int
+    budget: int
+    rates: dict[str, float]
+
+
+class FaultRateStats(BaseModel):
+    """Empirical per-fault detection rates read from results/results.json."""
+
+    fault_id: int
+    rare: bool
+    n100_ours: float
+    n100_random: float
+    n500_ours: float
+    n500_random: float
+
+
 class ExperimentSummaryResponse(BaseModel):
     """Aggregated experimental evaluation results loaded from disk."""
 
     summary_rows: list[ExperimentSummaryRow]
+    non_rare_summary: list[NonRareAggregate] = Field(default_factory=list)
+    fault_stats: dict[str, FaultRateStats] = Field(default_factory=dict)
     stream: dict[str, Any] | None = None
     sensitivity: dict[str, Any] | None = None
     files: list[ArtifactFileMeta] = Field(default_factory=list)
@@ -433,6 +456,14 @@ class RaceBatchSeedResult(BaseModel):
     first: dict[str, int | None]
 
 
+class RaceHeadToHead(BaseModel):
+    """Seed-by-seed head-to-head detection comparison across a multi-seed batch."""
+
+    earlier_counts: dict[str, int]
+    ties: int
+    missed_counts: dict[str, int]
+
+
 class RaceBatchResponse(BaseModel):
     """Distribution of detection counts across multiple seeds."""
 
@@ -444,6 +475,7 @@ class RaceBatchResponse(BaseModel):
     results: list[RaceBatchSeedResult]
     caught_rate: dict[str, float]
     median_runs: dict[str, float | None]
+    head_to_head: RaceHeadToHead | None = None
     simulator_label: str = SIMULATOR_DISCLAIMER
 
 

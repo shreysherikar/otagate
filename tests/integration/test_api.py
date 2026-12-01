@@ -234,6 +234,33 @@ def test_api_experiments_summary_and_status_limitations(tmp_path: Path) -> None:
     assert exp["sensitivity"] is not None
     assert len(exp["files"]) == 3
 
+    # Verify non-rare aggregates and fault 11 rates against results/results.json
+    raw_res = json.loads((REPO_ROOT / "results" / "results.json").read_text(encoding="utf-8"))
+    auto_raw = json.loads(
+        (REPO_ROOT / "golden" / "automut_screen.json").read_text(encoding="utf-8")
+    )
+    kept_auto = [m for m in auto_raw if m.get("screen_rate", 0) >= 0.0002]
+    hand_common = set(range(1, 13)) - {1, 2, 9, 11}
+    auto_common = {101 + i for i, m in enumerate(kept_auto) if m["screen_rate"] >= 0.01}
+
+    by_set = {item["set_id"]: item for item in exp["non_rare_summary"]}
+    assert by_set["hand_common"]["fault_count"] == len(hand_common) == 8
+    assert by_set["auto_common"]["fault_count"] == len(auto_common) == 19
+    for s_id, fset in (("hand_common", hand_common), ("auto_common", auto_common)):
+        for m in ("random", "ours", "ours_wrongdiff", "search"):
+            matching = [r for r in raw_res if r["method"] == m and r["mut"] in fset]
+            expected_rate = round(
+                sum(1 for r in matching if r["first"] is not None and r["first"] <= 100)
+                / len(matching),
+                6,
+            )
+            assert abs(by_set[s_id]["rates"][m] - expected_rate) < 1e-6
+
+    r11_stat = exp["fault_stats"]["11"]
+    assert r11_stat["rare"] is True
+    assert r11_stat["n500_ours"] == 1.0
+    assert r11_stat["n500_random"] == 0.775
+
     # Test /api/status and /api/limitations with isolated repo dir fixture
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir(parents=True)

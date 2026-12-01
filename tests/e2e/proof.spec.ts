@@ -51,23 +51,47 @@ test.describe("OTA-Gate Proof View", () => {
   }) => {
     await page.goto("/proof");
 
-    // Fault selector ready and default rare fault 11 chosen with honest context note
+    // Fault selector ready and default rare fault 11 chosen with honest rarity badge
     const faultSelect = page.getByTestId("race-fault-select");
     await expect(faultSelect).toBeVisible({ timeout: 25_000 });
     await expect(faultSelect).toHaveValue("11");
     await expect(page.getByTestId("race-fault-rarity")).toContainText(
-      "r11 is one of 4 rare hand-made faults",
+      "r11: 1 of 4 rare hand-made faults",
     );
 
+    // Compute exact non-rare aggregates from results/results.json and assert context note
+    const rawResults = JSON.parse(fs.readFileSync(path.resolve("results/results.json"), "utf-8")) as Array<{
+      method: string;
+      mut: number;
+      seed: number;
+      first: number | null;
+    }>;
+    const autoAll = JSON.parse(
+      fs.readFileSync(path.resolve("golden/automut_screen.json"), "utf-8"),
+    ) as Array<{ screen_rate: number }>;
+    const keptAuto = autoAll.filter((m) => m.screen_rate >= 0.0002);
+    const handCommon = new Set([3, 4, 5, 6, 7, 8, 10, 12]);
+    const autoCommon = new Set(
+      keptAuto
+        .map((m, idx) => ({ id: 101 + idx, rate: m.screen_rate }))
+        .filter((x) => x.rate >= 0.01)
+        .map((x) => x.id),
+    );
+    const ratePct = (fids: Set<number>, method: string, budgetN: number) => {
+      const rows = rawResults.filter((r) => r.method === method && fids.has(r.mut));
+      const hits = rows.filter((r) => r.first !== null && r.first <= budgetN).length;
+      return `${((hits / rows.length) * 100).toFixed(1)}%`;
+    };
+
     const contextNote = page.getByTestId("race-context-note");
-    await expect(contextNote).toContainText("12 hand-made faults", { timeout: 20_000 });
-    await expect(contextNote).toContainText("96.0%");
-    await expect(contextNote).toContainText("76.0%");
-    await expect(contextNote).toContainText("26 held-out faults");
-    await expect(contextNote).toContainText("98.3%");
-    await expect(contextNote).toContainText("79.4%");
-    await expect(contextNote).toContainText("wrong-diff control");
-    await expect(contextNote).toContainText("surrogate search");
+    await expect(contextNote).toContainText("8 hand-made non-rare:", { timeout: 20_000 });
+    await expect(contextNote).toContainText(ratePct(handCommon, "random", 100));
+    await expect(contextNote).toContainText(ratePct(handCommon, "ours", 100));
+    await expect(contextNote).toContainText("19 held-out non-rare:");
+    await expect(contextNote).toContainText(ratePct(autoCommon, "random", 100));
+    await expect(contextNote).toContainText(ratePct(autoCommon, "ours", 100));
+    await expect(contextNote).toContainText(ratePct(autoCommon, "search", 100));
+    await expect(contextNote).not.toContainText("smaller");
 
     // Start live race and verify both lanes complete with detection counters
     await page.getByTestId("start-race-btn").click();
@@ -81,13 +105,20 @@ test.describe("OTA-Gate Proof View", () => {
     await expect(oursResult).toContainText(/Caught at run #|Not detected/, { timeout: 20_000 });
     await expect(randomResult).toContainText(/Caught at run #|Not detected/, { timeout: 20_000 });
 
-    // 40-seed batch finishes under 60 s and draws strip plot
+    // 40-seed batch finishes under 60 s, draws strip plot, and shows exact head-to-head against results.json
     const t0 = Date.now();
     await page.getByTestId("run-batch-btn").click();
     const stripPlot = page.getByTestId("batch-strip-plot");
     await expect(stripPlot).toBeVisible({ timeout: 55_000 });
     const elapsedMs = Date.now() - t0;
     expect(elapsedMs).toBeLessThan(60_000);
+
+    const h2h = page.getByTestId("batch-head-to-head");
+    await expect(h2h).toContainText("ours detected earlier on 29 seeds");
+    await expect(h2h).toContainText("random earlier on 11 seeds");
+    await expect(h2h).toContainText("0 tie(s)");
+    await expect(h2h).toContainText("never detected: ours 0/40, random 9/40");
+    await expect(h2h).toContainText("reliability within budget, not speed on every seed");
 
     // Controls table matches exact numbers in results/summary.csv at N=100
     const csvMap = parseSummaryCsv(path.resolve("results/summary.csv"));
