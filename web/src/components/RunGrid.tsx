@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { RunEvent } from "../api/types";
+import { formatGapDisplay } from "../utils/format";
 
 interface RunGridProps {
   runs: RunEvent[];
@@ -12,6 +13,24 @@ const COLS = 25;
 const CELL_SIZE = 18;
 const CELL_GAP = 4;
 const PADDING = 8;
+
+function renderMinGapCell(gapMeters: number) {
+  const formatted = formatGapDisplay(gapMeters, 3);
+  if (formatted.overlapTooltip) {
+    return (
+      <td className="mono">
+        <span
+          title={formatted.overlapTooltip}
+          tabIndex={0}
+          style={{ textDecoration: "underline dotted", cursor: "help" }}
+        >
+          {formatted.text}
+        </span>
+      </td>
+    );
+  }
+  return <td className="mono">{formatted.text}</td>;
+}
 
 export function RunGrid({ runs, budget, isDarkTheme }: RunGridProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -235,21 +254,21 @@ export function RunGrid({ runs, budget, isDarkTheme }: RunGridProps) {
                 <tbody>
                   <tr>
                     <td>Baseline</td>
-                    <td className="mono">{activeRun.baseline.min_gap.toFixed(3)} m</td>
+                    {renderMinGapCell(activeRun.baseline.min_gap)}
                     <td>{activeRun.baseline.collided ? "Yes" : "No"}</td>
                     <td className="mono">{activeRun.baseline.impact.toFixed(2)} m/s</td>
                     <td className="mono">{activeRun.baseline.peak_decel.toFixed(2)}</td>
                   </tr>
                   <tr>
                     <td>Candidate</td>
-                    <td className="mono">{activeRun.candidate.min_gap.toFixed(3)} m</td>
+                    {renderMinGapCell(activeRun.candidate.min_gap)}
                     <td>{activeRun.candidate.collided ? "Yes" : "No"}</td>
                     <td className="mono">{activeRun.candidate.impact.toFixed(2)} m/s</td>
                     <td className="mono">{activeRun.candidate.peak_decel.toFixed(2)}</td>
                   </tr>
                   <tr>
                     <td>Coast (no AEB)</td>
-                    <td className="mono">{activeRun.coast.min_gap.toFixed(3)} m</td>
+                    {renderMinGapCell(activeRun.coast.min_gap)}
                     <td>{activeRun.coast.collided ? "Yes" : "No"}</td>
                     <td className="mono">{activeRun.coast.impact.toFixed(2)} m/s</td>
                     <td className="mono">{activeRun.coast.peak_decel.toFixed(2)}</td>

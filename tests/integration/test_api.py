@@ -296,3 +296,59 @@ def test_api_aborted_sse_client_does_not_kill_run(client: TestClient) -> None:
     verify_go = client.post(f"/api/gate/runs/{run_id}/verify")
     assert verify_go.status_code == 200
     assert verify_go.json()["status"] == "NO_COUNTEREXAMPLE"
+
+
+def test_api_evidence_files_and_shrunk_endpoints(client: TestClient) -> None:
+    """Validate /files and /shrunk for valid evidence packs, 404 unknown id, and 400 malformed id."""
+    # Malformed ids rejected with 400
+    for bad_id in ("bad..id", "bad$id", "bad id"):
+        files_bad = client.get(f"/api/evidence/{bad_id}/files")
+        assert files_bad.status_code == 400
+        shrunk_bad = client.get(f"/api/evidence/{bad_id}/shrunk")
+        assert shrunk_bad.status_code == 400
+
+    # Unknown well-formed id returns 404
+    files_404 = client.get("/api/evidence/nonexistent-evidence-id/files")
+    assert files_404.status_code == 404
+    shrunk_404 = client.get("/api/evidence/nonexistent-evidence-id/shrunk")
+    assert shrunk_404.status_code == 404
+
+    # Valid evidence pack from failing run r11
+    create_resp = client.post(
+        "/api/gate/runs",
+        json={
+            "base": "baseline",
+            "head": "release/r11-lowgrip-trigger-floor",
+            "seed": 1,
+        },
+    )
+    assert create_resp.status_code == 200
+    run_id = create_resp.json()["gate_run_id"]
+    sse_resp = client.get(f"/api/gate/runs/{run_id}/events")
+    assert sse_resp.status_code == 200
+
+    files_resp = client.get(f"/api/evidence/{run_id}/files")
+    assert files_resp.status_code == 200
+    files_data = files_resp.json()
+    file_paths = {item["path"]: item["size_bytes"] for item in files_data["files"]}
+    assert "verdict.json" in file_paths
+    assert file_paths["verdict.json"] > 0
+    assert "counterexamples/1/shrunk.json" in file_paths
+    assert any(cmd.startswith("otagate replay ") for cmd in files_data["reproduce_commands"])
+
+    shrunk_resp = client.get(f"/api/evidence/{run_id}/shrunk?n=1")
+    assert shrunk_resp.status_code == 200
+    shrunk_data = shrunk_resp.json()
+    assert shrunk_data["exists"] is True
+    assert shrunk_data["counterexample_index"] == 1
+    assert "scenario" in shrunk_data["data"]
+    assert "original_scenario" in shrunk_data["data"]
+    assert "necessary_parameters" in shrunk_data["data"]
+
+    shrunk_missing = client.get(f"/api/evidence/{run_id}/shrunk?n=99")
+    assert shrunk_missing.status_code == 200
+    assert shrunk_missing.json() == {
+        "exists": False,
+        "counterexample_index": 99,
+        "data": None,
+    }

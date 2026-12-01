@@ -40,6 +40,7 @@ export interface GateViewState {
   reconnecting: boolean;
   backendCompleted: boolean;
   backendElapsedMs: number | null;
+  playbackElapsedMs: number | null;
   started: GateStartedEvent | null;
   stages: Record<StageName, StageStatus>;
   activeStage: StageName | null;
@@ -83,6 +84,7 @@ export const INITIAL_GATE_STATE: GateViewState = {
   reconnecting: false,
   backendCompleted: false,
   backendElapsedMs: null,
+  playbackElapsedMs: null,
   started: null,
   stages: { ...INITIAL_STAGES },
   activeStage: null,
@@ -101,6 +103,7 @@ export type GateAction =
   | { type: "APPLY_EVENT"; event: GateEvent }
   | { type: "APPLY_EVENTS_BATCH"; events: GateEvent[] }
   | { type: "SET_BACKEND_META"; completed: boolean; elapsedMs: number | null }
+  | { type: "SET_PLAYBACK_ELAPSED"; elapsedMs: number }
   | { type: "SET_RECONNECTING"; reconnecting: boolean }
   | { type: "SET_REPLAYING"; isReplaying: boolean }
   | { type: "SET_ERROR"; message: string };
@@ -232,6 +235,11 @@ export function gateReducer(state: GateViewState, action: GateAction): GateViewS
         ...state,
         backendCompleted: action.completed,
         backendElapsedMs: action.elapsedMs ?? state.backendElapsedMs,
+      };
+    case "SET_PLAYBACK_ELAPSED":
+      return {
+        ...state,
+        playbackElapsedMs: action.elapsedMs,
       };
     case "SET_RECONNECTING":
       return { ...state, reconnecting: action.reconnecting };

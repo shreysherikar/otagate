@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchEvidenceShrunk, fetchTrace } from "../api/client";
 import type { ShrunkPayload, TraceResponse } from "../api/types";
+import { formatGapDisplay } from "../utils/format";
 
 interface CounterexampleReplayProps {
   evidenceId: string;
@@ -38,9 +39,11 @@ function findTriggerTime(trace: TraceResponse): number | null {
 interface MiniChartProps {
   title: string;
   unit: string;
-  times: number[];
+  baseTimes: number[];
+  candTimes: number[];
   baseVals: number[];
   candVals: number[];
+  duration: number;
   currentTime: number;
   triggerBase: number | null;
   triggerCand: number | null;
@@ -50,9 +53,11 @@ interface MiniChartProps {
 function MiniTimeChart({
   title,
   unit,
-  times,
+  baseTimes,
+  candTimes,
   baseVals,
   candVals,
+  duration,
   currentTime,
   triggerBase,
   triggerCand,
@@ -65,7 +70,12 @@ function MiniTimeChart({
   const padT = 22;
   const padB = 24;
 
-  const tMax = Math.max(times[times.length - 1] ?? 1, 0.1);
+  const tMax = Math.max(
+    duration,
+    baseTimes[baseTimes.length - 1] ?? 0,
+    candTimes[candTimes.length - 1] ?? 0,
+    0.1,
+  );
   let yMin = Math.min(...baseVals, ...candVals);
   let yMax = Math.max(...baseVals, ...candVals);
   if (zeroLine) {
@@ -76,20 +86,19 @@ function MiniTimeChart({
     yMax = yMin + 1;
   }
 
-  const toX = (t: number) => padL + ((t / tMax) * (w - padL - padR));
+  const toX = (t: number) => padL + ((Math.min(t, tMax) / tMax) * (w - padL - padR));
   const toY = (v: number) => h - padB - (((v - yMin) / (yMax - yMin)) * (h - padT - padB));
 
-  // Downsample points for crisp SVG polylines (<= 200 points)
-  const stride = Math.max(1, Math.floor(times.length / 200));
-  const buildPath = (vals: number[]) => {
+  const buildPath = (seriesTimes: number[], vals: number[]) => {
+    const count = Math.min(seriesTimes.length, vals.length);
+    if (count === 0) return "";
+    const stride = Math.max(1, Math.floor(count / 200));
     const pts: string[] = [];
-    for (let i = 0; i < times.length; i += stride) {
-      pts.push(`${toX(times[i]).toFixed(1)},${toY(vals[i]).toFixed(1)}`);
+    for (let i = 0; i < count; i += stride) {
+      pts.push(`${toX(seriesTimes[i]).toFixed(1)},${toY(vals[i]).toFixed(1)}`);
     }
-    const last = times.length - 1;
-    if (last >= 0) {
-      pts.push(`${toX(times[last]).toFixed(1)},${toY(vals[last]).toFixed(1)}`);
-    }
+    const last = count - 1;
+    pts.push(`${toX(seriesTimes[last]).toFixed(1)},${toY(vals[last]).toFixed(1)}`);
     return pts.join(" ");
   };
 
@@ -114,8 +123,11 @@ function MiniTimeChart({
       <text x={padL - 4} y={h - padB} fontSize="11" textAnchor="end" fill="var(--text-muted)">
         {yMin.toFixed(1)}
       </text>
+      <text x={padL} y={h - 6} fontSize="11" textAnchor="start" fill="var(--text-muted)">
+        0.00s
+      </text>
       <text x={w - padR} y={h - 6} fontSize="11" textAnchor="end" fill="var(--text-muted)">
-        {tMax.toFixed(1)}s
+        {tMax.toFixed(2)}s
       </text>
 
       {zeroLine && (
@@ -155,13 +167,18 @@ function MiniTimeChart({
         />
       )}
 
-      <polyline fill="none" stroke="var(--blue)" strokeWidth="2" points={buildPath(baseVals)} />
+      <polyline
+        fill="none"
+        stroke="var(--blue)"
+        strokeWidth="2"
+        points={buildPath(baseTimes, baseVals)}
+      />
       <polyline
         fill="none"
         stroke="var(--red)"
         strokeWidth="2"
         strokeDasharray="5 3"
-        points={buildPath(candVals)}
+        points={buildPath(candTimes, candVals)}
       />
 
       <line
@@ -372,8 +389,9 @@ export function CounterexampleReplay({
       ctx.fillStyle = gap <= 0 ? "#fca5a5" : "#e2e8f0";
       ctx.font = "12px JetBrains Mono, monospace";
       ctx.textAlign = "left";
+      const gapFmt = formatGapDisplay(gap, 2);
       ctx.fillText(
-        `gap: ${gap.toFixed(2)} m | v: ${(egoV * 3.6).toFixed(1)} km/h | decel: ${decel.toFixed(1)} m/s²`,
+        `gap: ${gapFmt.text} | v: ${(egoV * 3.6).toFixed(1)} km/h | decel: ${decel.toFixed(1)} m/s²`,
         14,
         bracketY + 14,
       );
@@ -436,10 +454,7 @@ export function CounterexampleReplay({
               className={`btn btn-sm ${activeTab === "shrunk" ? "btn-primary" : ""}`}
               onClick={() => setActiveTab("shrunk")}
             >
-              Simplified scenario{" "}
-              <span className="badge badge-amber" style={{ marginLeft: 4 }}>
-                heuristic
-              </span>
+              Simplified scenario
             </button>
           )}
         </div>
@@ -454,6 +469,16 @@ export function CounterexampleReplay({
             height={230}
             style={{ width: "100%", height: "auto", borderRadius: 6, display: "block" }}
             aria-label="Top-down synchronized baseline and candidate vehicle replay lanes"
+            title={(() => {
+              const bGap = interpolateSeries(traceBase.t, traceBase.gap, currentTime);
+              const cGap = interpolateSeries(traceCand.t, traceCand.gap, currentTime);
+              const tips: string[] = [];
+              const bf = formatGapDisplay(bGap, 3);
+              const cf = formatGapDisplay(cGap, 3);
+              if (bf.overlapTooltip) tips.push(`Baseline: ${bf.overlapTooltip}`);
+              if (cf.overlapTooltip) tips.push(`Candidate: ${cf.overlapTooltip}`);
+              return tips.length > 0 ? tips.join(" | ") : undefined;
+            })()}
           />
 
           <div
@@ -515,9 +540,11 @@ export function CounterexampleReplay({
             <MiniTimeChart
               title="Ego Speed"
               unit="km/h"
-              times={traceCand.t}
+              baseTimes={traceBase.t}
+              candTimes={traceCand.t}
               baseVals={traceBase.ego_v.map((v) => v * 3.6)}
               candVals={traceCand.ego_v.map((v) => v * 3.6)}
+              duration={duration}
               currentTime={currentTime}
               triggerBase={triggerBase}
               triggerCand={triggerCand}
@@ -525,9 +552,11 @@ export function CounterexampleReplay({
             <MiniTimeChart
               title="Inter-Vehicle Gap"
               unit="m"
-              times={traceCand.t}
+              baseTimes={traceBase.t}
+              candTimes={traceCand.t}
               baseVals={traceBase.gap}
               candVals={traceCand.gap}
+              duration={duration}
               currentTime={currentTime}
               triggerBase={triggerBase}
               triggerCand={triggerCand}
@@ -536,9 +565,11 @@ export function CounterexampleReplay({
             <MiniTimeChart
               title="Applied Deceleration"
               unit="m/s²"
-              times={traceCand.t}
+              baseTimes={traceBase.t}
+              candTimes={traceCand.t}
               baseVals={traceBase.decel_applied}
               candVals={traceCand.decel_applied}
+              duration={duration}
               currentTime={currentTime}
               triggerBase={triggerBase}
               triggerCand={triggerCand}
@@ -550,7 +581,7 @@ export function CounterexampleReplay({
           <div>
             <div className="alert alert-amber" style={{ marginBottom: 12 }}>
               <span>
-                <strong>Heuristic simplification:</strong> {shrunk.note} ({shrunk.evaluations}{" "}
+                <strong>Simplified scenario search:</strong> {shrunk.note} ({shrunk.evaluations}{" "}
                 evaluations). Necessary parameters:{" "}
                 {shrunk.necessary_parameters.map((p) => (
                   <code key={p} style={{ marginRight: 6 }}>

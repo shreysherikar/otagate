@@ -15,6 +15,8 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
   const paceRef = useRef(paceMs);
   const reducedRef = useRef(reducedMotion);
   const activeRunIdRef = useRef<string | null>(null);
+  const playbackStartRef = useRef<number | null>(null);
+  const verdictSeenRef = useRef<boolean>(false);
 
   paceRef.current = paceMs;
   reducedRef.current = reducedMotion;
@@ -33,6 +35,18 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
     }
   }, []);
 
+  const finalizePlaybackTiming = useCallback(() => {
+    if (!verdictSeenRef.current || queueRef.current.length > 0) {
+      return;
+    }
+    const elapsed =
+      playbackStartRef.current !== null
+        ? Math.max(0, performance.now() - playbackStartRef.current)
+        : 0;
+    playbackStartRef.current = null;
+    dispatch({ type: "SET_PLAYBACK_ELAPSED", elapsedMs: Math.round(elapsed) });
+  }, []);
+
   const drainAllQueued = useCallback(() => {
     stopTimer();
     if (queueRef.current.length > 0) {
@@ -40,9 +54,13 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
       setQueuedCount(0);
       dispatch({ type: "APPLY_EVENTS_BATCH", events: batch });
     }
-  }, [stopTimer]);
+    finalizePlaybackTiming();
+  }, [finalizePlaybackTiming, stopTimer]);
 
   const scheduleDrainTick = useCallback(() => {
+    if (playbackStartRef.current === null) {
+      playbackStartRef.current = performance.now();
+    }
     if (timerRef.current !== null) {
       return;
     }
@@ -50,6 +68,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
       timerRef.current = null;
       if (queueRef.current.length === 0) {
         setQueuedCount(0);
+        finalizePlaybackTiming();
         return;
       }
 
@@ -73,11 +92,13 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
 
       if (queueRef.current.length > 0) {
         timerRef.current = window.setTimeout(tick, Math.max(10, paceRef.current));
+      } else {
+        finalizePlaybackTiming();
       }
     };
 
     timerRef.current = window.setTimeout(tick, Math.max(10, paceRef.current));
-  }, [drainAllQueued]);
+  }, [drainAllQueued, finalizePlaybackTiming]);
 
   const runGate = useCallback(
     async (headRef: string, seed: number, fresh = false) => {
@@ -85,6 +106,8 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
       stopTimer();
       queueRef.current = [];
       seenIdsRef.current = new Set();
+      playbackStartRef.current = null;
+      verdictSeenRef.current = false;
       setQueuedCount(0);
 
       let runId: string;
@@ -134,6 +157,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
         dispatch({ type: "SET_RECONNECTING", reconnecting: false });
 
         if (parsed.type === "verdict") {
+          verdictSeenRef.current = true;
           es.close();
           if (esRef.current === es) {
             esRef.current = null;
@@ -170,6 +194,9 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
           scheduleDrainTick();
         } else {
           dispatch({ type: "APPLY_EVENT", event: parsed });
+          if (parsed.type === "verdict") {
+            finalizePlaybackTiming();
+          }
         }
       };
 
@@ -201,7 +228,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
         }
       });
     },
-    [closeStream, scheduleDrainTick, stopTimer],
+    [closeStream, finalizePlaybackTiming, scheduleDrainTick, stopTimer],
   );
 
   useEffect(() => {

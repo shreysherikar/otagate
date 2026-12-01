@@ -80,9 +80,13 @@ export function GatePage({
     return parts[parts.length - 1] || gateState.runId;
   }, [gateState.verdict, gateState.runId]);
 
-  const elapsedSec =
+  const serverComputeSec =
     gateState.backendElapsedMs !== null
       ? (gateState.backendElapsedMs / 1000).toFixed(2)
+      : null;
+  const playbackSec =
+    gateState.playbackElapsedMs !== null
+      ? (gateState.playbackElapsedMs / 1000).toFixed(2)
       : null;
 
   return (
@@ -212,11 +216,22 @@ export function GatePage({
           data-testid="playback-status"
         >
           <span>
-            {queuedCount > 0
-              ? `Replaying a completed run${elapsedSec ? ` (compute finished in ${elapsedSec} s)` : ""} — browser playback at ${paceMs} ms/run (${Math.round(1000 / Math.max(10, paceMs))} runs/s).`
-              : elapsedSec
-                ? `Run finished in ${elapsedSec} s (${gateState.runs.length} scenarios simulated).`
-                : `Run completed (${gateState.runs.length} scenarios simulated).`}
+            {queuedCount > 0 ? (
+              <>
+                Replaying completed run ·{" "}
+                <strong>Server compute:</strong> {serverComputeSec ? `${serverComputeSec} s` : "pending"} ·{" "}
+                <strong>Browser playback:</strong> in progress ({paceMs} ms/run,{" "}
+                {Math.round(1000 / Math.max(10, paceMs))} runs/s)
+              </>
+            ) : (
+              <>
+                <strong>Server compute time:</strong>{" "}
+                {serverComputeSec ? `${serverComputeSec} s` : "n/a"} ·{" "}
+                <strong>Browser playback time:</strong>{" "}
+                {playbackSec ? `${playbackSec} s` : "0.00 s"} ({gateState.runs.length} scenarios
+                simulated)
+              </>
+            )}
           </span>
           {queuedCount > 0 && (
             <button type="button" className="btn btn-sm" onClick={onSkipToEnd}>

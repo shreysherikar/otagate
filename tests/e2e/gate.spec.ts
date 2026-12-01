@@ -64,8 +64,15 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(banner).toContainText("Verdict: NO-GO");
     await expect(banner).toContainText("collides");
 
-    // Failing run indicator at run #39 and non-blank Run Grid canvas
+    // Server compute and browser playback times shown separately
+    const statusBanner = page.getByTestId("playback-status");
+    await expect(statusBanner).toContainText("Server compute time:");
+    await expect(statusBanner).toContainText("Browser playback time:");
+
+    // Failing run indicator at run #39, non-blank Run Grid canvas, and collision gap display
     await expect(page.getByTestId("failing-run-cell")).toContainText("#39");
+    await page.getByTestId("failing-run-cell").click();
+    await expect(page.getByText("0 m (collision)").first()).toBeVisible();
     const gridPixels = await page.getByTestId("run-grid-canvas").evaluate((c) => {
       const canvas = c as HTMLCanvasElement;
       const ctx = canvas.getContext("2d");
@@ -86,7 +93,10 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(scrubber).toBeVisible();
     await scrubber.fill("3.5");
     await scrubber.dispatchEvent("change");
-    await expect(page.getByTestId("replay-time-readout")).toContainText("3.50s");
+    await expect(page.getByTestId("replay-time-readout")).toContainText("3.50s / 4.04s");
+    await expect(
+      page.getByRole("img", { name: "Ego Speed (km/h) chart comparing baseline and candidate" }),
+    ).toContainText("4.04s");
 
     const replayPixels = await replayCanvas.evaluate((c) => {
       const canvas = c as HTMLCanvasElement;
