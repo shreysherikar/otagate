@@ -42,7 +42,7 @@ export function ProofPage({ reducedMotion }: ProofPageProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <LiveRacePanel reducedMotion={reducedMotion} />
+      <LiveRacePanel reducedMotion={reducedMotion} summaryRows={data?.summary_rows ?? []} />
 
       {error && <div className="alert alert-red">{error}</div>}
       {!data && !error && (

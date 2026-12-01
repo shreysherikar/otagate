@@ -1,5 +1,6 @@
 """Unit tests for the lockstep strategy race and multi-seed batch harness."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -103,3 +104,26 @@ def test_race_batch_summary_shape(race_env: tuple[Corpus, ExperimentHarness]) ->
     assert set(out["caught_rate"].keys()) == {"random", "ours"}
     assert 0.0 <= out["caught_rate"]["ours"] <= 1.0
     assert out["median_runs"]["ours"] is None or out["median_runs"]["ours"] >= 1.0
+
+
+def test_race_batch_40_seeds_matches_golden_r11(race_env: tuple[Corpus, ExperimentHarness]) -> None:
+    """40-seed batch (3000-3039) reproduces golden/results.json per-seed outcomes for fault 11."""
+    corpus, harness = race_env
+    batch = run_race_batch(
+        fault_id=11,
+        corpus=corpus,
+        harness=harness,
+        methods=("random", "ours"),
+        budget=500,
+        n_seeds=40,
+        seed_start=3000,
+    )
+    golden_results = json.loads((REPO_ROOT / "golden" / "results.json").read_text(encoding="utf-8"))
+    golden_r11 = {
+        (row["method"], row["seed"]): row["first"] for row in golden_results if row["mut"] == 11
+    }
+    for item in batch["results"]:
+        seed = item["seed"]
+        assert 3000 <= seed <= 3039
+        assert item["first"]["ours"] == golden_r11[("ours", seed)]
+        assert item["first"]["random"] == golden_r11[("random", seed)]

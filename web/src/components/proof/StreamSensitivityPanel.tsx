@@ -174,7 +174,14 @@ export function StreamSensitivityPanel({
         </div>
 
         {coverageError && <div className="alert alert-amber">{coverageError}</div>}
-        {!coverage && !coverageError && <div className="skeleton" />}
+        {!coverage && !coverageError && (
+          <div role="status" aria-live="polite" data-testid="coverage-loading">
+            <p style={{ margin: "0 0 8px", color: "var(--text-muted)" }}>
+              Computing scenario coverage across 6 controller blocks × 20 seeds (~4 s on first request)...
+            </p>
+            <div className="skeleton" aria-label="Loading coverage comparison" />
+          </div>
+        )}
 
         {coverage && (
           <>

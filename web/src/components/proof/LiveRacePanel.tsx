@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchRaceFaults, runRaceBatch, startRace } from "../../api/client";
-import type { RaceBatchResponse, RaceFaultInfo, RaceSummaryEvent, RaceTickEvent } from "../../api/types";
+import type {
+  ExperimentSummaryRow,
+  RaceBatchResponse,
+  RaceFaultInfo,
+  RaceSummaryEvent,
+  RaceTickEvent,
+} from "../../api/types";
 
 interface LiveRacePanelProps {
   reducedMotion: boolean;
+  summaryRows: ExperimentSummaryRow[];
 }
 
 interface QueuedRound {
@@ -277,7 +284,7 @@ function BatchStripPlot({ batch }: { batch: RaceBatchResponse }) {
   );
 }
 
-export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
+export function LiveRacePanel({ reducedMotion, summaryRows }: LiveRacePanelProps) {
   const [faults, setFaults] = useState<RaceFaultInfo[]>([]);
   const [faultId, setFaultId] = useState<number>(11);
   const [seed, setSeed] = useState<number>(3000);
@@ -500,6 +507,27 @@ export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
 
   const rareFaults = useMemo(() => faults.filter((f) => f.rare), [faults]);
   const otherFaults = useMemo(() => faults.filter((f) => !f.rare), [faults]);
+  const selectedFault = useMemo(
+    () => faults.find((f) => f.fault_id === faultId) ?? null,
+    [faults, faultId],
+  );
+
+  const summaryStats = useMemo(() => {
+    const findPct = (setId: string, method: string): string | null => {
+      const row = summaryRows.find((r) => r.set === setId && r.N === 100 && r.method === method);
+      return row ? `${(row.rate * 100).toFixed(1)}%` : null;
+    };
+    return {
+      handOurs: findPct("hand_all", "ours"),
+      handRand: findPct("hand_all", "random"),
+      handWrong: findPct("hand_all", "ours_wrongdiff"),
+      handSearch: findPct("hand_all", "search"),
+      autoOurs: findPct("auto_all", "ours"),
+      autoRand: findPct("auto_all", "random"),
+      autoWrong: findPct("auto_all", "ours_wrongdiff"),
+      autoSearch: findPct("auto_all", "search"),
+    };
+  }, [summaryRows]);
 
   const randomHit =
     summary?.first.random ?? randomTicks.find((t) => t.caught)?.index ?? null;
@@ -508,8 +536,17 @@ export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
   return (
     <section className="card" aria-label="Live strategy race">
       <div className="card-header">
-        <div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <h2 className="card-title">Live Strategy Race: Random vs OTA-Gate Near-Miss Replay</h2>
+          <span className="badge badge-amber" data-testid="race-fault-rarity">
+            {faultId === 11
+              ? "r11 is one of 4 rare hand-made faults"
+              : selectedFault?.rare
+                ? selectedFault.kind === "hand"
+                  ? "One of 4 rare hand-made faults"
+                  : "One of 7 rare held-out faults"
+                : "Common fault (smaller gap vs random)"}
+          </span>
         </div>
         <span className="badge badge-neutral">Simulated: kinematic AEB model (not CARLA)</span>
       </div>
@@ -549,14 +586,18 @@ export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
           </select>
         </div>
 
-        <div className="field" style={{ width: 100 }}>
-          <label htmlFor="race-seed">Seed</label>
+        <div className="field" style={{ width: 140 }}>
+          <label htmlFor="race-seed">Seed (3000–3039)</label>
           <input
             id="race-seed"
             type="number"
-            min={1}
+            min={3000}
+            max={3039}
             value={seed}
-            onChange={(e) => setSeed(Math.max(1, Number.parseInt(e.target.value || "1", 10)))}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value || "3000", 10);
+              setSeed(Math.min(3039, Math.max(3000, parsed)));
+            }}
           />
         </div>
 
@@ -588,7 +629,7 @@ export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
             data-testid="new-seed-race-btn"
             disabled={racing}
             onClick={() => {
-              const nextSeed = seed + 1;
+              const nextSeed = seed >= 3039 || seed < 3000 ? 3000 : seed + 1;
               setSeed(nextSeed);
               launchRace(faultId, nextSeed);
             }}
@@ -639,6 +680,15 @@ export function LiveRacePanel({ reducedMotion }: LiveRacePanelProps) {
 
       <p style={{ margin: "10px 0 0", color: "var(--text-muted)" }}>
         One race is an example. The distribution below is the evidence.
+      </p>
+      <p
+        data-testid="race-context-note"
+        style={{ margin: "6px 0 0", color: "var(--text-muted)" }}
+      >
+        On non-rare faults the gap between random sampling and ours is smaller:{" "}
+        {summaryStats.handOurs && summaryStats.autoOurs
+          ? `across all 12 hand-made faults (N=100) ours catches ${summaryStats.handOurs} vs random ${summaryStats.handRand}, and across all 26 held-out faults ours catches ${summaryStats.autoOurs} vs random ${summaryStats.autoRand}; wrong-diff control matches ours (${summaryStats.handWrong} / ${summaryStats.autoWrong}, confirming the diff sets budget rather than scenario selection) and surrogate search matches random (${summaryStats.handSearch} / ${summaryStats.autoSearch}).`
+          : "see the aggregate Controls Table below across all 12 hand-made and 26 held-out faults, wrong-diff control, and surrogate search."}
       </p>
 
       {batchError && <div className="alert alert-red" style={{ marginTop: 10 }}>{batchError}</div>}

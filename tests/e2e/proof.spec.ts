@@ -51,10 +51,23 @@ test.describe("OTA-Gate Proof View", () => {
   }) => {
     await page.goto("/proof");
 
-    // Fault selector ready and default rare fault 11 chosen
+    // Fault selector ready and default rare fault 11 chosen with honest context note
     const faultSelect = page.getByTestId("race-fault-select");
     await expect(faultSelect).toBeVisible({ timeout: 25_000 });
     await expect(faultSelect).toHaveValue("11");
+    await expect(page.getByTestId("race-fault-rarity")).toContainText(
+      "r11 is one of 4 rare hand-made faults",
+    );
+
+    const contextNote = page.getByTestId("race-context-note");
+    await expect(contextNote).toContainText("12 hand-made faults", { timeout: 20_000 });
+    await expect(contextNote).toContainText("96.0%");
+    await expect(contextNote).toContainText("76.0%");
+    await expect(contextNote).toContainText("26 held-out faults");
+    await expect(contextNote).toContainText("98.3%");
+    await expect(contextNote).toContainText("79.4%");
+    await expect(contextNote).toContainText("wrong-diff control");
+    await expect(contextNote).toContainText("surrogate search");
 
     // Start live race and verify both lanes complete with detection counters
     await page.getByTestId("start-race-btn").click();
