@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -24,7 +25,8 @@ import pydantic
 import yaml
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from otagate.corpus.corpus import Corpus
 from otagate.diff.astmap import ControllerASTMapper
@@ -41,6 +43,8 @@ from otagate.service.schemas import (
     CoverageDict,
     CoverageEvent,
     DiffEvent,
+    EvidenceFileItem,
+    EvidenceMetadataResponse,
     ExperimentSummaryResponse,
     ExperimentSummaryRow,
     GateEvent,
@@ -54,6 +58,7 @@ from otagate.service.schemas import (
     ReleaseInfo,
     ReplayVerifyResponse,
     RiskEvent,
+    ShrunkScenarioResponse,
     StatusResponse,
     TraceResponse,
     VerdictEvent,
@@ -268,6 +273,7 @@ class GateRunRecord:
     blocks: list[str] = field(default_factory=list)
     coverage: CoverageDict | None = None
     evidence_dir: str | None = None
+    elapsed_ms: float | None = None
 
 
 class RunManager:
@@ -419,6 +425,7 @@ class RunManager:
 
     def _execute_run(self, record: GateRunRecord, corpus: Corpus) -> None:
         """Execute Gate.run in background and stream events into the record buffer."""
+        t0 = time.perf_counter()
         try:
             gate = Gate(
                 repo=self.repo_root,
@@ -455,10 +462,12 @@ class RunManager:
                     record.condition.notify_all()
 
             with record.condition:
+                record.elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 record.status = "completed"
                 record.condition.notify_all()
         except Exception as exc:  # noqa: BLE001
             with record.condition:
+                record.elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 record.status = "failed"
                 record.error = str(exc)
                 record.condition.notify_all()
@@ -527,6 +536,22 @@ def create_app(
 
     @application.get("/api/health", response_model=HealthResponse)
     def get_health() -> HealthResponse:
+        corpus_hash: str | None = None
+        if resolved_corpus.is_file():
+            corpus_hash = getattr(application.state, "corpus_hash", None)
+            if corpus_hash is None:
+                corpus_hash = compute_file_hash(resolved_corpus)
+                application.state.corpus_hash = corpus_hash
+
+        baseline_sha: str | None = getattr(application.state, "baseline_sha", None)
+        if baseline_sha is None:
+            refs = _list_repo_refs(root)
+            if "baseline" in refs:
+                baseline_sha = refs["baseline"][0]
+            elif "main" in refs:
+                baseline_sha = refs["main"][0]
+            application.state.baseline_sha = baseline_sha
+
         return HealthResponse(
             status="ok",
             simulator_label=SIMULATOR_DISCLAIMER,
@@ -539,6 +564,8 @@ def create_app(
                 "pydantic": pydantic.__version__,
             },
             corpus_available=resolved_corpus.is_file(),
+            corpus_hash=corpus_hash,
+            baseline_sha=baseline_sha,
             repo_root=root.as_posix(),
         )
 
@@ -577,11 +604,15 @@ def create_app(
             coverage=rec.coverage,
             evidence_dir=rec.evidence_dir,
             evidence_id=evidence_id,
+            elapsed_ms=rec.elapsed_ms,
             simulator_label=SIMULATOR_DISCLAIMER,
             error=rec.error,
         )
 
-    @application.get("/api/gate/runs/{run_id}/events")
+    @application.get(
+        "/api/gate/runs/{run_id}/events",
+        responses={200: {"model": GateEvent}},
+    )
     async def stream_gate_events(run_id: str, request: Request) -> StreamingResponse:
         rec = manager.get(run_id)
         if rec is None:
@@ -691,6 +722,54 @@ def create_app(
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{ev_dir.name}.zip"'},
         )
+
+    @application.get("/api/evidence/{evidence_id}/files", response_model=EvidenceMetadataResponse)
+    def get_evidence_files(evidence_id: str) -> EvidenceMetadataResponse:
+        ev_dir = _resolve_evidence_dir(evidence_id)
+        files = [
+            EvidenceFileItem(
+                path=file_path.relative_to(ev_dir).as_posix(),
+                size_bytes=file_path.stat().st_size,
+            )
+            for file_path in sorted(ev_dir.rglob("*"))
+            if file_path.is_file()
+        ]
+        prov: dict[str, Any] = {}
+        prov_file = ev_dir / "provenance.json"
+        if prov_file.is_file():
+            with open(prov_file, encoding="utf-8") as f:
+                prov = json.load(f)
+
+        repro_md = ""
+        repro_cmds: list[str] = []
+        repro_file = ev_dir / "REPRODUCE.md"
+        if repro_file.is_file():
+            repro_md = repro_file.read_text(encoding="utf-8")
+            for line in repro_md.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("otagate replay "):
+                    repro_cmds.append(stripped)
+
+        return EvidenceMetadataResponse(
+            evidence_id=ev_dir.name,
+            files=files,
+            provenance=prov,
+            reproduce_md=repro_md,
+            reproduce_commands=repro_cmds,
+        )
+
+    @application.get("/api/evidence/{evidence_id}/shrunk", response_model=ShrunkScenarioResponse)
+    def get_evidence_shrunk(
+        evidence_id: str,
+        n: int = Query(default=1, ge=1),
+    ) -> ShrunkScenarioResponse:
+        ev_dir = _resolve_evidence_dir(evidence_id)
+        shrunk_path = ev_dir / "counterexamples" / str(n) / "shrunk.json"
+        if not shrunk_path.is_file():
+            return ShrunkScenarioResponse(exists=False, counterexample_index=n, data=None)
+        with open(shrunk_path, encoding="utf-8") as f:
+            shrunk_data = json.load(f)
+        return ShrunkScenarioResponse(exists=True, counterexample_index=n, data=shrunk_data)
 
     @application.get("/api/evidence/{evidence_id}/trace", response_model=TraceResponse)
     def get_evidence_trace(
@@ -901,6 +980,22 @@ def create_app(
         if not lim_path.is_file():
             raise HTTPException(status_code=404, detail="LIMITATIONS.md not found")
         return HTMLResponse(content=_markdown_to_html(lim_path.read_text(encoding="utf-8")))
+
+    dist_dir = (root / "web" / "dist").resolve()
+    if dist_dir.is_dir() and (dist_dir / "index.html").is_file():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.is_dir():
+            application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web-assets")
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa(full_path: str) -> FileResponse:
+            if full_path.startswith("api/") or full_path == "api":
+                raise HTTPException(status_code=404, detail="API endpoint not found")
+            if full_path:
+                candidate = (dist_dir / full_path).resolve()
+                if candidate.is_file() and candidate.is_relative_to(dist_dir):
+                    return FileResponse(str(candidate))
+            return FileResponse(str(dist_dir / "index.html"))
 
     return application
 

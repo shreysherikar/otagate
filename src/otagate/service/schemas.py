@@ -171,6 +171,8 @@ class HealthResponse(BaseModel):
     simulator_label: str = SIMULATOR_DISCLAIMER
     versions: dict[str, str]
     corpus_available: bool
+    corpus_hash: str | None = None
+    baseline_sha: str | None = None
     repo_root: str
 
 
@@ -226,6 +228,7 @@ class GateRunSummary(BaseModel):
     coverage: CoverageDict | None = None
     evidence_dir: str | None = None
     evidence_id: str | None = None
+    elapsed_ms: float | None = None
     simulator_label: str = SIMULATOR_DISCLAIMER
     error: str | None = None
 
@@ -328,3 +331,28 @@ class StatusResponse(BaseModel):
     implemented: list[str]
     planned: list[str]
     source_file: str
+
+
+class EvidenceFileItem(BaseModel):
+    """Metadata for a single file inside an evidence pack directory."""
+
+    path: str
+    size_bytes: int
+
+
+class EvidenceMetadataResponse(BaseModel):
+    """File listing, provenance, and reproduction commands for an evidence pack."""
+
+    evidence_id: str
+    files: list[EvidenceFileItem]
+    provenance: dict[str, Any]
+    reproduce_md: str
+    reproduce_commands: list[str]
+
+
+class ShrunkScenarioResponse(BaseModel):
+    """Heuristic shrunk counterexample payload if generated for a counterexample."""
+
+    exists: bool
+    counterexample_index: int
+    data: dict[str, Any] | None = None
