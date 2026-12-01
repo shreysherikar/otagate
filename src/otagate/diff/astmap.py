@@ -98,15 +98,17 @@ class ControllerASTMapper:
         for change in changes:
             rel_path = change.path.replace("\\", "/")
 
-            # Check non-safety files (HMI, docs, markdown, etc.)
+            # Files outside firmware/ (src, tests, CI, web, docs, scripts, config) must
+            # not alter firmware block mapping or risk score.
+            if not rel_path.startswith("firmware/") and rel_path != "controller.py":
+                continue
+
+            # Check non-safety files inside firmware/ (e.g. firmware/hmi/**)
             if self.is_non_safety_file(rel_path):
                 continue
 
-            # Non-safety check: if it's not a safety file and not non-safety, what is it?
-            if not rel_path.endswith("firmware/aeb/controller.py") and not rel_path.endswith(
-                "controller.py"
-            ):
-                # An unknown file modified outside non_safety_globs is considered unmapped safety risk
+            # Unknown files inside firmware/ outside non_safety_globs escalate to highest tier
+            if rel_path not in ("firmware/aeb/controller.py", "controller.py"):
                 has_unmapped = True
                 has_safety_impact = True
                 warning_msg = f"Change in unrecognised safety file: {rel_path}"
