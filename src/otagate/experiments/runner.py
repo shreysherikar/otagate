@@ -44,8 +44,16 @@ def get_git_file_content(repo_root: Path, ref: str, filepath: str) -> str:
         cwd=str(repo_root),
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if res.returncode != 0:
+        stderr = res.stderr.strip() or f"git show exited with code {res.returncode}"
+        raise RuntimeError(
+            f"Missing git ref '{ref}' while reading '{filepath}' in {repo_root} ({stderr}). "
+            "Ensure local release/* branches and the 'baseline' tag exist, e.g. run: "
+            "git fetch origin '+refs/heads/release/*:refs/heads/release/*' "
+            "refs/tags/baseline:refs/tags/baseline"
+        )
     return res.stdout
 
 
