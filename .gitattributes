@@ -2,3 +2,4 @@
 *.npz binary
 *.pkl binary
 *.png binary
+golden/** -text
