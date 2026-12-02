@@ -81,6 +81,25 @@ def run_smoke(
             raise RuntimeError(f"Container failed to respond 200 OK at {health_url}")
         print(f"[docker] /api/health 200 OK after warm startup in {start_elapsed:.2f} s")
 
+        root_url = f"http://127.0.0.1:{port}/"
+        with urllib.request.urlopen(root_url, timeout=5.0) as root_resp:
+            root_html = root_resp.read().decode("utf-8", errors="replace")
+            if root_resp.status != 200 or "OTA-Gate" not in root_html:
+                raise AssertionError(
+                    f"Unexpected response from {root_url}: status={root_resp.status}"
+                )
+        print("[docker] web UI / served 200 OK with bundled SPA")
+
+        who = _run_docker(["exec", container_name, "id", "-un"], check=False)
+        uid = _run_docker(["exec", container_name, "id", "-u"], check=False)
+        if who.returncode != 0 or who.stdout.strip() != "otagate" or uid.stdout.strip() == "0":
+            raise AssertionError(
+                f"Expected non-root user 'otagate', got user={who.stdout!r} uid={uid.stdout!r}"
+            )
+        print(
+            f"[docker] verified non-root execution: {who.stdout.strip()} (uid={uid.stdout.strip()})"
+        )
+
         doc = _run_docker(["exec", container_name, "otagate", "doctor"], check=False)
         if doc.returncode != 0:
             raise AssertionError(
@@ -110,7 +129,13 @@ def run_smoke(
         r11_json = json.loads(r11.stdout)
         if r11_json.get("first_failure_run") != 39:
             raise AssertionError(f"Expected r11 first_failure_run=39, got {r11_json}")
-        print("[docker] r11 gate returned exit 1 at run 39")
+        ev_dir_ctr = str(r11_json.get("evidence_dir", ""))
+        chk_ev = _run_docker(
+            ["exec", container_name, "test", "-f", f"{ev_dir_ctr}/verdict.json"], check=False
+        )
+        if chk_ev.returncode != 0:
+            raise AssertionError(f"Expected container evidence pack verdict.json in {ev_dir_ctr!r}")
+        print(f"[docker] r11 gate returned exit 1 at run 39 (evidence: {ev_dir_ctr})")
 
         r00 = _run_docker(
             [

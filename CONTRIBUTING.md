@@ -4,7 +4,7 @@ Contributions that improve reliability, honesty of reporting, test coverage, and
 
 ## Development Setup
 
-Use Python 3.11+ (tested on Python 3.12 and 3.14) and Node.js 20+ for the web frontend. Do not reintroduce standalone `requirements*.txt` or `Makefile` wrappers; dependencies are managed via `pyproject.toml` and pinned scientific constraints in `constraints.txt`.
+Use Python 3.12–3.14 (matching `requires-python = ">=3.12,<3.15"` in `pyproject.toml`) and Node.js 20+ for the web frontend. Do not reintroduce standalone `requirements*.txt` or `Makefile` wrappers; dependencies are managed via `pyproject.toml` and pinned scientific constraints in `constraints.txt`.
 
 ### Windows (PowerShell)
 

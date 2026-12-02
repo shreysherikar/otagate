@@ -30,7 +30,7 @@ python3 scripts/demo.py --host 127.0.0.1 --port 8000
 1. **UI Actions:**
    - Open the **Gate** tab (`/`).
    - Select **`release/r00-refactor`** from the **Release branch** dropdown (`[data-testid="release-select"]`).
-   - Click **`Run Gate`** (`[data-testid="run-gate-btn"]`, or click **`Skip playback`** if desired).
+   - Click **`Run gate`** (`[data-testid="run-gate-btn"]`, or click **`Skip to end`** if desired).
 2. **Expected Output:**
    - Diff preview lists `firmware/hmi/strings.py` (`none` touched controller blocks).
    - **Risk Card** shows **Risk Score `0.0`** and **Tier 0 (`20`-run budget)**.
@@ -54,7 +54,7 @@ python3 scripts/demo.py --host 127.0.0.1 --port 8000
 
 1. **UI Actions:**
    - On the **Gate** tab, select **`release/r11-lowgrip-trigger-floor`** from **Release branch** (`seed = 1`).
-   - Click **`Run Gate`**.
+   - Click **`Run gate`**.
 2. **Expected Output:**
    - Diff preview shows the candidate addition in `firmware/aeb/controller.py` inside `adjust_trigger`.
    - Impact graph highlights **`ttc_trigger`** -> **`REQ-AEB-01`** (`crit 5 / dist 1 = +5.00`) and **`REQ-AEB-02`** (`crit 4 / dist 1 = +4.00`).
@@ -67,7 +67,7 @@ python3 scripts/demo.py --host 127.0.0.1 --port 8000
    otagate gate --base baseline --head release/r11-lowgrip-trigger-floor --seed 1
    ```
    - Exits `1` (`NO-GO`); measured warm median stopping at run 39: **`3.76 s`** (`4.36 s` median for full 500-run `--full` sweep).
-   - Quick note on **cached runs**: re-clicking `Run Gate` with the identical ref and seed triggers an instant cache hit displaying the **`Cached result (computed earlier)`** badge without misreporting prior compute time as fresh.
+   - Quick note on **cached runs**: re-clicking `Run gate` with the identical ref and seed triggers an instant cache hit displaying the **`Cached result (computed earlier)`** badge without misreporting prior compute time as fresh.
 4. **Fallback:** Open static capture [docs/assets/fallback/r11-nogo.png](assets/fallback/r11-nogo.png).
 
 ---

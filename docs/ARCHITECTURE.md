@@ -13,8 +13,8 @@ OTA-Gate is a diff-driven safety regression gate for autonomous emergency brakin
 | `src/otagate/diff/gitdiff.py` | Extracts changed files and unified diffs between two git revisions (`--end-of-options`) |
 | `src/otagate/diff/astmap.py` | Parses Python firmware AST line ranges, ignores comment/whitespace-only edits, maps touched definitions/constants via `config/blocks.yaml`, escalates unmapped edits |
 | `src/otagate/risk/graph.py` | Loads directed block-to-requirement-to-hazard graph (`config/impact_graph.yaml`) and computes shortest path distances (`BFS`) |
-| `src/otagate/risk/score.py` | Computes criticality-weighted risk scores, maps scores to tiers/budgets (`config/tiers.yaml`), forces `unmapped_tier` when `unmapped=True` |
-| `src/otagate/corpus/corpus.py` | Builds, loads, and validates the 6,000-scenario baseline `.npz` corpus with optional baseline SHA-256 verification and near-miss / false-activation pools |
+| `src/otagate/risk/score.py` | Validates and loads tier thresholds (`min_score`, `max_score`, `budget`, `unmapped_tier`) from `config/tiers.yaml`, computes criticality-weighted scores, and forces `unmapped_tier` when `unmapped=True` |
+| `src/otagate/corpus/corpus.py` | Builds, loads, and validates the 6,000-scenario baseline `.npz` corpus with shared baseline-controller SHA-256 verification and near-miss / false-activation pools |
 | `src/otagate/sim/scenario.py` | `Scenario` (8D ODD vector), `RunResult` (7 metrics), and `Judgement` dataclasses |
 | `src/otagate/sim/engine_template.py` | Longitudinal 50 Hz kinematic plant + 25 Hz noisy radar template compiled with Numba `@njit(cache=True)` |
 | `src/otagate/sim/build.py` | Combines candidate `firmware/aeb/controller.py` with `ENGINE_TEMPLATE_CODE` into a SHA-256-keyed cached module wrapped by `Engine` |
@@ -29,7 +29,7 @@ OTA-Gate is a diff-driven safety regression gate for autonomous emergency brakin
 | `src/otagate/gate/engine.py` | Orchestrates the gate pipeline (`Gate.run`), yields structured `GateEvent` records, handles early stop on `NO-GO` unless `--full` is set |
 | `src/otagate/experiments/` | Experiment harness (`runner.py`), bootstrap tables (`analysis.py`), `100`-release stream sim (`stream.py`), corpus sensitivity (`sensitivity.py`), live lockstep race (`race.py`), coverage breakdown (`coverage.py`) |
 | `src/otagate/service/schemas.py` | Pydantic event models (`GateEvent` union) and REST/SSE request/response schemas |
-| `src/otagate/service/api.py` | FastAPI server (`create_app`), SSE streaming (`/api/gate/runs/{id}/events`), static UI asset delivery (`web/dist` or `otagate/web_dist`), evidence/replay/proof/status endpoints |
+| `src/otagate/service/api.py` | FastAPI server (`create_app`), bounded `RunManager` worker pool & baseline-corpus guard, SSE streaming (`/api/gate/runs/{id}/events`), static UI asset delivery (`web/dist` or `otagate/web_dist`), evidence/replay/proof/status endpoints |
 
 ### Configuration, Firmware, and Frontend
 
@@ -75,7 +75,7 @@ Every event in `src/otagate/service/schemas.py` inherits from `BaseEvent` (`type
 | `type` | Emitted When | Key Payload Fields |
 |---|---|---|
 | `gate_started` | Run begins | `base`, `head`, `base_sha`, `head_sha`, `seed`, `budget_override` |
-| `stage` | Boundary of each pipeline stage | `name` (`diff` \| `impact` \| `risk` \| `select` \| `simulate` \| `oracle` \| `verdict`), `status` (`started` \| `done`) |
+| `stage` | Boundary of each pipeline stage (note `oracle` checks run inline per scenario inside `simulate`, with `oracle` `started`/`done` markers emitted after the loop completes) | `name` (`diff` \| `impact` \| `risk` \| `select` \| `simulate` \| `oracle` \| `verdict`), `status` (`started` \| `done`) |
 | `diff` | Git diff and AST mapping finish | `files` (`[{path, added, removed, blocks_touched}]`), `patch` (capped at `200 KiB`), `truncated` |
 | `impact` | Impact graph traversal finishes | `blocks`, `reachable_requirements` (`[{id, distance, criticality}]`), `graph_subset` |
 | `risk` | Risk calculation finishes | `score`, `terms` (`[{requirement, criticality, distance, via_block, contribution}]`), `tier`, `budget` |
@@ -125,7 +125,7 @@ evidence/<id>/
 
 1. **Declare the block in `config/blocks.yaml`:** Add the block key under `blocks:` listing its `description`, `constants`, and `functions` (each symbol in `firmware/aeb/controller.py` must belong to at most one block).
 2. **Declare graph edges in `config/impact_graph.yaml`:** Connect the new block name (`from: "<new_block>"`) to intermediate signals or directly to requirements (`R1`, `R2`).
-3. **Update firmware and reach filter:** Implement the functions/constants in `firmware/aeb/controller.py` (annotated `# block: <new_block>`), invoke them in `src/otagate/sim/engine_template.py`, and map `<new_block>` in `REACH_KIND` (`src/otagate/strategies/base.py` and `src/otagate/gate/engine.py`, default kind `3` hits all scenarios if no narrower predicate applies).
+3. **Update firmware and reach filter:** Implement the functions/constants in `firmware/aeb/controller.py` (annotated `# block: <new_block>`), invoke them in `src/otagate/sim/engine_template.py`, and map `<new_block>` in `REACH_KIND` (`src/otagate/corpus/corpus.py` and `src/otagate/gate/engine.py`, default kind `3` hits all scenarios if no narrower predicate applies).
 4. **Rebuild baseline corpus and run checks:** Only use `--corpus` pointed to a newly built `.npz` file when testing an altered baseline (`otagate corpus build --out /tmp/custom_corpus.npz`); do not overwrite `golden/corpus.npz`.
 
 ### How to Add a Simulator Backend

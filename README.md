@@ -102,7 +102,7 @@ Both `otagate gate` and the web/REST API (`otagate serve`) evaluate **committed 
    - **Tier 1** (`3.0 <= score < 7.0`): `100` simulation runs
    - **Tier 2** (score `>= 7.0` or `unmapped`): `500` simulation runs
 4. **Corpus Selection & Differential Oracle ([src/otagate/corpus/](src/otagate/corpus/), [config/oracle.yaml](config/oracle.yaml)):** Draws near-miss replays (`7` per `10`-run block), false-activation probes (`2` per `10`-run block), and reach-filtered fresh samples (`1` per `10`-run block) from a `6,000`-scenario baseline corpus, running baseline, candidate, and coasting engines identically at `dt = 0.02 s` (`50 Hz` kinematics, `25 Hz` noisy radar updates). Violations fail `REQ-AEB-01` (impact speed margin exceeded) or `REQ-AEB-02` (unintended braking above `2.0 m/s^2` when coasting is safe).
-5. **Evidence Pack & Deterministic Replay ([src/otagate/gate/evidence.py](src/otagate/gate/evidence.py), [src/otagate/gate/replay.py](src/otagate/gate/replay.py)):** Writes `verdict.json`, `provenance.json`, `scenario.json`, `trace.npz`, shrunk counterexamples, and an offline `report.html`. Running `otagate replay <dir>` rebuilds both controller revisions from their git SHAs (including `git merge-tree` fallback for ephemeral CI PR merge commits) and verifies exact trace equality.
+5. **Evidence Pack & Deterministic Replay ([src/otagate/gate/evidence.py](src/otagate/gate/evidence.py), [src/otagate/gate/replay.py](src/otagate/gate/replay.py)):** Writes `verdict.json`, `diff.patch`, `impact.json`, `runs.jsonl`, `provenance.json`, `REPRODUCE.md`, `report.html`, and on `NO-GO`, numbered `counterexamples/<n>/` packs containing `scenario.json`, `baseline.npz`, `candidate.npz`, `coast.npz`, `plot.svg`, and `shrunk.json`. Running `otagate replay <dir>` rebuilds both controller revisions from their git SHAs (including `git merge-tree` fallback for ephemeral CI PR merge commits) and verifies exact trace equality.
 
 ### CLI Exit Codes
 
@@ -172,8 +172,13 @@ otagate/
 ├── research/                    # Original research prototype preserved for equivalence verification
 ├── results/                     # Reproduced results.json, summary.csv, stream.json, sensitivity.json
 ├── scripts/
+│   ├── build_web.py             # Build web/dist and stage offline SPA assets in src/otagate/web_dist/
+│   ├── check_determinism.py     # Repeat-run and PYTHONHASHSEED parity verification script
+│   ├── demo.py                  # Cross-platform launcher verifying doctor, corpus, and otagate serve
+│   ├── docker_smoke.py          # Container build, /api/health, doctor, and r00/r11 smoke test
 │   ├── freeze_golden.py         # Provenance script that froze golden/ artefacts from research/
 │   ├── make_releases.py         # Provenance script that generated all 39 release/* branches
+│   ├── measure_performance.py   # Benchmark suite writing measured metrics to docs/PERFORMANCE.md
 │   ├── reproduce_all.py         # End-to-end results/ regeneration + golden verification
 │   └── run_ci_locally.py        # Local GitHub Actions workflow validator & merge-commit gate check
 ├── src/otagate/                 # Installable gate package (cli, corpus, diff, experiments, gate, risk, service, sim, strategies)
@@ -224,3 +229,7 @@ To validate CI workflows and direct vs temporary-merge gate parity locally witho
 ```bash
 python scripts/run_ci_locally.py
 ```
+
+## Licence
+
+No open-source licence file has been selected yet for this repository; all rights and reuse terms remain subject to the repository owner's decision.
