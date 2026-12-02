@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import webbrowser
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -1222,6 +1224,10 @@ def doctor(
 def serve(
     host: Annotated[str, typer.Option("--host", help="Bind host address.")] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", help="Bind TCP port.")] = 8000,
+    open_browser: Annotated[
+        bool,
+        typer.Option("--open", help="Open the UI URL in the default browser after startup."),
+    ] = False,
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
     corpus: Annotated[Path | None, typer.Option("--corpus", help="Corpus .npz path.")] = None,
 ) -> None:
@@ -1231,6 +1237,12 @@ def serve(
     repo_root = _resolve_repo_root(repo)
     application = create_app(repo_root=repo_root, corpus_path=corpus)
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    if open_browser:
+        target_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        url = f"http://{target_host}:{port}/"
+        timer = threading.Timer(0.8, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
     uvicorn.run(application, host=host, port=port)
 
 

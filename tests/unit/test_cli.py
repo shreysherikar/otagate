@@ -1195,6 +1195,7 @@ def test_cli_gate_refuses_dirty_working_tree_without_allow_dirty(tmp_path: Path)
     assert gate_help.exit_code == 0 and "--allow-dirty" in gate_help.output
     assert "committed local refs only" in gate_help.output.lower()
     assert serve_help.exit_code == 0 and "committed local refs only" in serve_help.output.lower()
+    assert "--open" in serve_help.output
 
 
 def _init_minimal_repo(repo_dir: Path) -> tuple[str, str]:

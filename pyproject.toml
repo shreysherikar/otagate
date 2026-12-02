@@ -41,6 +41,9 @@ otagate = "otagate.cli:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+otagate = ["web_dist/*", "web_dist/**/*", "web_dist/assets/*"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

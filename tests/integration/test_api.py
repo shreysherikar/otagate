@@ -583,3 +583,43 @@ def test_api_concurrent_gate_runs_finish_independently(client: TestClient) -> No
     assert rid_go != rid_nogo
     assert evts_go[-1]["verdict"] == "GO" and evts_go[-1]["runs"] == 20
     assert evts_nogo[-1]["verdict"] == "NO-GO" and evts_nogo[-1]["first_failure_run"] == 39
+
+
+def test_api_serves_bundled_web_dist_and_health_without_git_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When run outside a repository checkout, GET / and GET /api/health still succeed."""
+    import otagate.service.api as api_mod
+
+    bare_dir = tmp_path / "non_git_cwd"
+    bare_dir.mkdir()
+    pkg_sim = tmp_path / "fake_site_packages" / "otagate"
+    (pkg_sim / "service").mkdir(parents=True)
+    (pkg_sim / "web_dist" / "assets").mkdir(parents=True)
+    (pkg_sim / "web_dist" / "index.html").write_text(
+        "<!doctype html><title>OTA-Gate Bundled</title>", encoding="utf-8"
+    )
+    monkeypatch.setattr(api_mod, "__file__", str(pkg_sim / "service" / "api.py"))
+
+    default_cfg = GateConfig.load_default(REPO_ROOT)
+    cfg = GateConfig(
+        blocks_yaml=default_cfg.blocks_yaml,
+        impact_graph_yaml=default_cfg.impact_graph_yaml,
+        tiers_yaml=default_cfg.tiers_yaml,
+        oracle_yaml=default_cfg.oracle_yaml,
+        cache_dir=default_cfg.cache_dir,
+        evidence_dir=tmp_path / "ev_bare",
+    )
+    bare_client = TestClient(
+        create_app(repo_root=bare_dir, corpus_path=bare_dir / "missing.npz", cfg=cfg)
+    )
+    health_resp = bare_client.get("/api/health")
+    assert health_resp.status_code == 200
+    h_json = health_resp.json()
+    assert h_json["status"] == "ok"
+    assert h_json["corpus_available"] is False
+    assert h_json["baseline_sha"] is None
+
+    root_resp = bare_client.get("/")
+    assert root_resp.status_code == 200
+    assert "OTA-Gate Bundled" in root_resp.text

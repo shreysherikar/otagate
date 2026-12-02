@@ -644,7 +644,10 @@ def create_app(
 
         baseline_sha: str | None = getattr(application.state, "baseline_sha", None)
         if baseline_sha is None:
-            refs = _list_repo_refs(root)
+            try:
+                refs = _list_repo_refs(root)
+            except (subprocess.CalledProcessError, OSError):
+                refs = {}
             if "baseline" in refs:
                 baseline_sha = refs["baseline"][0]
             elif "main" in refs:
@@ -1219,6 +1222,10 @@ def create_app(
         return HTMLResponse(content=_markdown_to_html(lim_path.read_text(encoding="utf-8")))
 
     dist_dir = (root / "web" / "dist").resolve()
+    if not (dist_dir.is_dir() and (dist_dir / "index.html").is_file()):
+        bundled_dist = (Path(__file__).resolve().parent.parent / "web_dist").resolve()
+        if bundled_dist.is_dir() and (bundled_dist / "index.html").is_file():
+            dist_dir = bundled_dist
     if dist_dir.is_dir() and (dist_dir / "index.html").is_file():
         assets_dir = dist_dir / "assets"
         if assets_dir.is_dir():

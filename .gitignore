@@ -46,6 +46,7 @@ __pycache__/
 # Front-end & Playwright caches
 web/node_modules/
 web/dist/
+src/otagate/web_dist/
 node_modules/
 test-results/
 playwright-report/

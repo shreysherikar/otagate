@@ -34,12 +34,13 @@ otagate gate --base baseline --head release/r00-refactor --seed 1
 otagate gate --base baseline --head release/r11-lowgrip-trigger-floor --seed 1
 otagate replay evidence/<pack-id>
 
-# Full experimental suite and web UI server
+# Full experimental suite and web UI server (or one-command demo launcher)
 otagate experiment run
-otagate serve --host 127.0.0.1 --port 8000
+otagate serve --host 127.0.0.1 --port 8000 --open
+python scripts/demo.py
 
-# Build the production frontend bundle
-cd web; npm ci; npm run build
+# Build and stage the frontend bundle into src/otagate/web_dist for wheel packaging
+python scripts/build_web.py
 ```
 
 ### Linux / macOS (bash)
@@ -60,13 +61,18 @@ otagate gate --base baseline --head release/r00-refactor --seed 1
 otagate gate --base baseline --head release/r11-lowgrip-trigger-floor --seed 1
 otagate replay evidence/<pack-id>
 
-# Full experimental suite and web UI server
+# Full experimental suite and web UI server (or one-command demo launcher)
 otagate experiment run
-otagate serve --host 127.0.0.1 --port 8000
+otagate serve --host 127.0.0.1 --port 8000 --open
+python3 scripts/demo.py
 
-# Build the production frontend bundle
-cd web && npm ci && npm run build
+# Build and stage the frontend bundle into src/otagate/web_dist for wheel packaging
+python3 scripts/build_web.py
 ```
+
+### Packaging & Standalone Wheel Boundaries
+
+Running `python scripts/build_web.py` builds `web/dist` and stages it into `src/otagate/web_dist` (both git-ignored) so `pip install . -c constraints.txt` or `pip wheel .` bundles the compiled SPA inside the wheel. Installed in a standalone environment without Node or a git checkout, `otagate serve` still starts and serves `GET /` and `GET /api/health`, while running `otagate gate`, `otagate diff`, `otagate releases list`, `otagate corpus`, and `otagate replay` requires pointing `--repo` (or working directory) to a cloned repository containing `.git/`, `config/`, `firmware/`, and a baseline corpus (`golden/corpus.npz`).
 
 A standard `git clone` fetches tags (`baseline`) and remote-tracking `origin/release/*` refs; no manual branch fetch is needed because `otagate` CLI, API, `gate`, and `replay` automatically fall back to `origin/<ref>`. If you used `--single-branch` or `--no-tags`, run `git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"` and `git fetch origin tag baseline` first.
 
