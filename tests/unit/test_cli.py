@@ -320,6 +320,7 @@ def test_cli_gate_github_markdown_never_claims_safe_and_handles_go_nogo(tmp_path
         )
         assert res.exit_code == expected_exit, res.output
         assert "safe" not in res.output.lower(), f"Forbidden word 'safe' in output for {head_ref}"
+        assert str(ev_dir) not in res.output, f"Local absolute path leaked in PR comment: {ev_dir}"
         assert "Simulated: kinematic AEB model (not CARLA)" in res.output
         assert "**Tier " in res.output
 

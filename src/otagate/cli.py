@@ -259,12 +259,13 @@ def _format_github_markdown(
         )
         lines.append("")
 
+    pack_id = Path(verdict_evt.evidence_dir).name
     repro_cmd = (
         f"otagate gate --base {base} --head {head} --seed {started_evt.seed}"
         if verdict_evt.verdict == "GO"
-        else f"otagate replay {verdict_evt.evidence_dir}"
+        else f"otagate replay evidence/{pack_id}"
     )
-    lines.append(f"Evidence pack: `{verdict_evt.evidence_dir}` · Reproduce: `{repro_cmd}`")
+    lines.append(f"Evidence pack: `{pack_id}` · Reproduce: `{repro_cmd}`")
     lines.append("")
     lines.append(
         f'_GO means "no regression found within this budget", not proof of absence of defects. '
