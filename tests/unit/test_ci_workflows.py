@@ -146,3 +146,28 @@ def test_ci_artifacts_and_scripts_present() -> None:
     assert "'+refs/heads/release/*:refs/heads/release/*'" in (
         WORKFLOWS_DIR / "ota-gate.yml"
     ).read_text(encoding="utf-8")
+
+
+def test_docker_files_and_contracts_valid() -> None:
+    """Dockerfile, .dockerignore, and docker_smoke.py satisfy offline/non-root contracts."""
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
+    smoke_py = (REPO_ROOT / "scripts" / "docker_smoke.py").read_text(encoding="utf-8")
+
+    # .git must NOT be excluded by .dockerignore
+    for line in dockerignore.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert stripped not in (".git", ".git/"), ".dockerignore must not exclude .git"
+
+    assert "FROM node:" in dockerfile
+    assert "FROM python:3.12-slim" in dockerfile
+    assert "USER otagate" in dockerfile
+    assert "git config --system --add safe.directory /app" in dockerfile
+    assert "39" in dockerfile and "baseline" in dockerfile
+    assert "release/r00-refactor" in dockerfile
+    assert '"--host", "0.0.0.0"' in dockerfile
+    assert "HEALTHCHECK" in dockerfile and "/api/health" in dockerfile
+    assert "release/r11-lowgrip-trigger-floor" in smoke_py
+    assert "release/r00-refactor" in smoke_py

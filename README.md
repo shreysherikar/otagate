@@ -74,6 +74,21 @@ python3 scripts/build_web.py
 
 Running `python scripts/build_web.py` builds `web/dist` and stages it into `src/otagate/web_dist` (both git-ignored) so `pip install . -c constraints.txt` or `pip wheel .` bundles the compiled SPA inside the wheel. Installed in a standalone environment without Node or a git checkout, `otagate serve` still starts and serves `GET /` and `GET /api/health`, while running `otagate gate`, `otagate diff`, `otagate releases list`, `otagate corpus`, and `otagate replay` requires pointing `--repo` (or working directory) to a cloned repository containing `.git/`, `config/`, `firmware/`, and a baseline corpus (`golden/corpus.npz`).
 
+### Docker Image (**UNTESTED**)
+
+> [!WARNING]
+> **UNTESTED:** Docker Desktop daemon was unavailable on the Windows build host, so `Dockerfile` and `scripts/docker_smoke.py` have not yet been executed against a live Docker Engine.
+
+When Docker Engine is running on Linux/macOS/Windows, build and smoke-test the container (`node:22-slim` frontend builder + `python:3.12-slim` non-root runtime with pre-warmed Numba cache and all `39` `release/*` refs + `baseline` tag):
+
+```bash
+python scripts/docker_smoke.py
+```
+
+```powershell
+python scripts\docker_smoke.py
+```
+
 A standard `git clone` fetches tags (`baseline`) and remote-tracking `origin/release/*` refs; no manual branch fetch is needed because `otagate` CLI, API, `gate`, and `replay` automatically fall back to `origin/<ref>`. If you used `--single-branch` or `--no-tags`, run `git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"` and `git fetch origin tag baseline` first.
 
 Both `otagate gate` and the web/REST API (`otagate serve`) evaluate **committed local git refs only** (uncommitted working-tree edits are ignored, and uploaded code is never accepted). By default, `otagate gate` refuses to run on a dirty working tree (exit code `2`) unless `--allow-dirty` is passed.

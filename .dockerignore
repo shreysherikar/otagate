@@ -1,0 +1,27 @@
+# Keep .git/ in build context so baseline tag and 39 release/* refs are available.
+.venv/
+venv/
+ENV/
+env/
+web/node_modules/
+web/dist/
+src/otagate/web_dist/
+.otagate_cache/
+evidence/
+.workspace/
+playwright-report/
+test-results/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+*.pyo
+dist/
+build/
+*.egg-info/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.log
