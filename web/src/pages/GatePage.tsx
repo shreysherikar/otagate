@@ -217,11 +217,31 @@ export function GatePage({
         >
           <span>
             {queuedCount > 0 ? (
+              gateState.cached ? (
+                <>
+                  <span className="badge badge-amber" data-testid="cached-run-badge">
+                    Cached result (computed earlier)
+                  </span>{" "}
+                  · <strong>Browser playback:</strong> in progress ({paceMs} ms/run,{" "}
+                  {Math.round(1000 / Math.max(10, paceMs))} runs/s)
+                </>
+              ) : (
+                <>
+                  Replaying completed run ·{" "}
+                  <strong>Server compute:</strong>{" "}
+                  {serverComputeSec ? `${serverComputeSec} s` : "pending"} ·{" "}
+                  <strong>Browser playback:</strong> in progress ({paceMs} ms/run,{" "}
+                  {Math.round(1000 / Math.max(10, paceMs))} runs/s)
+                </>
+              )
+            ) : gateState.cached ? (
               <>
-                Replaying completed run ·{" "}
-                <strong>Server compute:</strong> {serverComputeSec ? `${serverComputeSec} s` : "pending"} ·{" "}
-                <strong>Browser playback:</strong> in progress ({paceMs} ms/run,{" "}
-                {Math.round(1000 / Math.max(10, paceMs))} runs/s)
+                <span className="badge badge-amber" data-testid="cached-run-badge">
+                  Cached result (computed earlier)
+                </span>{" "}
+                · <strong>Browser playback time:</strong>{" "}
+                {playbackSec ? `${playbackSec} s` : "0.00 s"} ({gateState.runs.length} scenarios
+                replayed from cache)
               </>
             ) : (
               <>

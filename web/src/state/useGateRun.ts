@@ -111,6 +111,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
       setQueuedCount(0);
 
       let runId: string;
+      let isCached = false;
       try {
         const res = await startGateRun(
           {
@@ -123,6 +124,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
           fresh,
         );
         runId = res.gate_run_id;
+        isCached = Boolean(res.cached);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to start gate run";
         dispatch({ type: "SET_ERROR", message: msg });
@@ -130,7 +132,7 @@ export function useGateRun(paceMs: number, reducedMotion: boolean) {
       }
 
       activeRunIdRef.current = runId;
-      dispatch({ type: "RESET_FOR_RUN", runId });
+      dispatch({ type: "RESET_FOR_RUN", runId, cached: isCached });
 
       const es = new EventSource(`/api/gate/runs/${encodeURIComponent(runId)}/events`);
       esRef.current = es;

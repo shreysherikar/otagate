@@ -35,6 +35,7 @@ export interface LiveCountersState {
 
 export interface GateViewState {
   runId: string | null;
+  cached: boolean;
   status: "idle" | "connecting" | "streaming" | "replaying" | "completed" | "error";
   error: string | null;
   reconnecting: boolean;
@@ -79,6 +80,7 @@ const INITIAL_COVERAGE: LiveCountersState = {
 
 export const INITIAL_GATE_STATE: GateViewState = {
   runId: null,
+  cached: false,
   status: "idle",
   error: null,
   reconnecting: false,
@@ -99,7 +101,7 @@ export const INITIAL_GATE_STATE: GateViewState = {
 };
 
 export type GateAction =
-  | { type: "RESET_FOR_RUN"; runId: string }
+  | { type: "RESET_FOR_RUN"; runId: string; cached: boolean }
   | { type: "APPLY_EVENT"; event: GateEvent }
   | { type: "APPLY_EVENTS_BATCH"; events: GateEvent[] }
   | { type: "SET_BACKEND_META"; completed: boolean; elapsedMs: number | null }
@@ -219,6 +221,7 @@ export function gateReducer(state: GateViewState, action: GateAction): GateViewS
         stages: { ...INITIAL_STAGES },
         coverage: { ...INITIAL_COVERAGE },
         runId: action.runId,
+        cached: action.cached,
         status: "connecting",
       };
     case "APPLY_EVENT":

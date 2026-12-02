@@ -188,4 +188,35 @@ test.describe("OTA-Gate Web UI", () => {
     );
     expect(seriousOrCritical).toEqual([]);
   });
+
+  test("(f) repeat gate run surfaces cached badge without presenting prior compute time as fresh", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("release-select")).toBeVisible({ timeout: 25_000 });
+    await page.getByTestId("release-select").selectOption("release/r00-refactor");
+    await page.locator("#gate-seed").fill("7");
+
+    // First run with seed 7 computes fresh
+    await page.getByTestId("run-gate-btn").click();
+    const skipFirst = page.getByTestId("skip-playback-btn");
+    if (await skipFirst.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await skipFirst.click();
+    }
+    await expect(page.getByTestId("verdict-banner")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("cached-run-badge")).toHaveCount(0);
+    await expect(page.getByTestId("playback-status")).toContainText("Server compute time:");
+
+    // Second identical run hits cache and displays cached badge cleanly
+    await page.getByTestId("run-gate-btn").click();
+    const skipSecond = page.getByTestId("skip-playback-btn");
+    if (await skipSecond.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await skipSecond.click();
+    }
+    await expect(page.getByTestId("verdict-banner")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("cached-run-badge")).toHaveText(
+      "Cached result (computed earlier)",
+    );
+    await expect(page.getByTestId("playback-status")).not.toContainText("Server compute");
+  });
 });
