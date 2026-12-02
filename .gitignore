@@ -43,9 +43,20 @@ __pycache__/
 *.nbc
 *.nbi
 
-# Front-end
+# Front-end & Playwright caches
 web/node_modules/
 web/dist/
 node_modules/
 test-results/
 playwright-report/
+playwright/.cache/
+*.tsbuildinfo
+
+# Local caches & coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
