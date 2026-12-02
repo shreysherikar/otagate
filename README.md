@@ -68,6 +68,8 @@ otagate serve --host 127.0.0.1 --port 8000
 cd web && npm ci && npm run build
 ```
 
+A standard `git clone` fetches tags (`baseline`) and remote-tracking `origin/release/*` refs; no manual branch fetch is needed because `otagate` CLI, API, `gate`, and `replay` automatically fall back to `origin/<ref>`. If you used `--single-branch` or `--no-tags`, run `git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"` and `git fetch origin tag baseline` first.
+
 ## How the Gate Works
 
 1. **Git Diff Extraction ([src/otagate/diff/gitdiff.py](src/otagate/diff/gitdiff.py)):** Compares `--base` against `--head`, normalising paths including brace renames and separating non-safety paths (`firmware/hmi/**`, `docs/**`, repo tooling) from safety-critical firmware (`firmware/aeb/controller.py` and other files under `firmware/`).

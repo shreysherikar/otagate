@@ -717,3 +717,194 @@ def test_limitations_and_status_match_repo_branches_and_constants() -> None:
     )
     assert f"{fault_total} fault releases" in implemented_blob
     assert "exits 3 on mismatch" in implemented_blob
+
+
+def test_cold_clone_remote_tracking_release_refs_and_doctor_warns(tmp_path: Path) -> None:
+    """Cold clone with only refs/remotes/origin/release/* works across CLI, API, gate, replay, and doctor."""
+    from fastapi import HTTPException
+
+    from otagate.gate.config import GateConfig
+    from otagate.gate.replay import replay
+    from otagate.git_refs import list_release_refs
+    from otagate.service.api import RunManager, _validate_and_resolve_ref
+
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    shutil.copytree(REPO_ROOT / "config", upstream / "config")
+    subprocess.check_call(["git", "init", "-b", "main"], cwd=str(upstream))
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
+
+    base_ctrl = _git_output(REPO_ROOT, "show", "baseline:firmware/aeb/controller.py")
+    r11_ctrl = _git_output(
+        REPO_ROOT, "show", "release/r11-lowgrip-trigger-floor:firmware/aeb/controller.py"
+    )
+    ctrl_file = upstream / "firmware" / "aeb" / "controller.py"
+    ctrl_file.parent.mkdir(parents=True, exist_ok=True)
+    ctrl_file.write_text(base_ctrl, encoding="utf-8")
+    subprocess.check_call(["git", "add", "."], cwd=str(upstream))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "Baseline firmware",
+        ],
+        cwd=str(upstream),
+        env=git_env,
+    )
+    baseline_sha = _git_output(upstream, "rev-parse", "HEAD")
+    subprocess.check_call(["git", "tag", "baseline", baseline_sha], cwd=str(upstream))
+
+    subprocess.check_call(
+        ["git", "checkout", "-B", "release/r11-lowgrip-trigger-floor", baseline_sha],
+        cwd=str(upstream),
+    )
+    ctrl_file.write_text(r11_ctrl, encoding="utf-8")
+    subprocess.check_call(["git", "add", "firmware/aeb/controller.py"], cwd=str(upstream))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "Introduce r11 low-grip trigger floor",
+        ],
+        cwd=str(upstream),
+        env=git_env,
+    )
+    r11_sha = _git_output(upstream, "rev-parse", "HEAD")
+    subprocess.check_call(["git", "checkout", "main"], cwd=str(upstream))
+
+    bundle_file = tmp_path / "fixture.bundle"
+    subprocess.check_call(["git", "bundle", "create", str(bundle_file), "--all"], cwd=str(upstream))
+    cold_clone = tmp_path / "cold_clone"
+    subprocess.check_call(["git", "clone", str(bundle_file), str(cold_clone)])
+
+    # Verify cold clone has zero local release/* branches and only origin/release/*
+    assert _git_output(cold_clone, "branch", "--list", "release/*") == ""
+    remote_releases = _git_output(
+        cold_clone, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/release"
+    ).splitlines()
+    assert remote_releases == ["refs/remotes/origin/release/r11-lowgrip-trigger-floor"]
+
+    # 1. Deduplication prefers local ref when both local and origin exist
+    subprocess.check_call(
+        ["git", "update-ref", "refs/heads/release/r11-lowgrip-trigger-floor", baseline_sha],
+        cwd=str(cold_clone),
+    )
+    deduped = list_release_refs(cold_clone)
+    assert len(deduped) == 1 and deduped[0][1] == baseline_sha
+    subprocess.check_call(
+        ["git", "update-ref", "-d", "refs/heads/release/r11-lowgrip-trigger-floor"],
+        cwd=str(cold_clone),
+    )
+
+    # 2. CLI releases list sees origin/release/*
+    res_rel = runner.invoke(
+        app, ["releases", "list", "--format", "json", "--repo", str(cold_clone)]
+    )
+    assert res_rel.exit_code == 0, res_rel.output
+    rels = json.loads(res_rel.output)
+    assert len(rels) == 1
+    assert rels[0]["ref"] == "release/r11-lowgrip-trigger-floor"
+    assert rels[0]["blocks"] == ["ttc_trigger"]
+
+    # 3. API RunManager.list_releases and strict ref validator accept origin/release/* and reject traversal
+    cfg = GateConfig.load_default(cold_clone)
+    mgr = RunManager(
+        repo_root=cold_clone,
+        corpus_path=REPO_ROOT / "golden" / "corpus.npz",
+        cfg=cfg,
+    )
+    api_rels = mgr.list_releases()
+    assert len(api_rels) == 1
+    assert api_rels[0].ref == "release/r11-lowgrip-trigger-floor"
+    assert _validate_and_resolve_ref(cold_clone, "release/r11-lowgrip-trigger-floor") == r11_sha
+    with pytest.raises(HTTPException) as bad_exc:
+        _validate_and_resolve_ref(cold_clone, "../etc/passwd")
+    assert bad_exc.value.status_code == 400
+    with pytest.raises(HTTPException) as miss_exc:
+        _validate_and_resolve_ref(cold_clone, "release/does-not-exist")
+    assert miss_exc.value.status_code == 400
+
+    # 4. Gate resolves head cleanly via origin fallback and writes resolved SHAs in evidence
+    ev_dir = tmp_path / "cold_evidence"
+    res_gate = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r11-lowgrip-trigger-floor",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--evidence-dir",
+            str(ev_dir),
+            "--repo",
+            str(cold_clone),
+        ],
+    )
+    assert res_gate.exit_code == 1, res_gate.output
+    pack_dir = next(p for p in ev_dir.iterdir() if p.is_dir())
+    prov = json.loads((pack_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["base_sha"] == baseline_sha
+    assert prov["head_sha"] == r11_sha
+
+    # 5. Replay resolves both recorded SHAs and remote-tracking branch refs
+    rep = replay(pack_dir, repo_root=cold_clone)
+    assert rep.success is True and rep.status == "REPRODUCED"
+    prov["head_sha"] = "release/r11-lowgrip-trigger-floor"
+    (pack_dir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
+    rep_ref = replay(pack_dir, repo_root=cold_clone)
+    assert rep_ref.success is True and rep_ref.status == "REPRODUCED"
+
+    # 6. Doctor counts remote-tracking release refs cleanly
+    doc_ok = runner.invoke(
+        app,
+        [
+            "doctor",
+            "--repo",
+            str(cold_clone),
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+        ],
+    )
+    assert doc_ok.exit_code == 0, doc_ok.output
+    assert "release branches=1" in doc_ok.output
+
+    # 7. Doctor emits WARN when zero release refs exist and when baseline tag is missing
+    subprocess.check_call(
+        ["git", "update-ref", "-d", "refs/remotes/origin/release/r11-lowgrip-trigger-floor"],
+        cwd=str(cold_clone),
+    )
+    subprocess.check_call(["git", "tag", "-d", "baseline"], cwd=str(cold_clone))
+    doc_warn = runner.invoke(
+        app,
+        [
+            "doctor",
+            "--repo",
+            str(cold_clone),
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+        ],
+    )
+    assert "WARN" in doc_warn.output
+    assert (
+        'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"' in doc_warn.output
+    )
+    assert "git fetch origin tag baseline" in doc_warn.output
