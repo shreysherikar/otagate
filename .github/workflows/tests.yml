@@ -28,7 +28,11 @@ jobs:
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
           if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
-            git fetch origin "${{ github.base_ref }}" --depth=0
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              git fetch --unshallow origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            else
+              git fetch origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            fi
           fi
 
       - name: Set up Python environment
@@ -70,7 +74,11 @@ jobs:
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
           if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
-            git fetch origin "${{ github.base_ref }}" --depth=0
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              git fetch --unshallow origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            else
+              git fetch origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            fi
           fi
 
       - name: Set up Python environment
@@ -115,7 +123,11 @@ jobs:
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
           if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
-            git fetch origin "${{ github.base_ref }}" --depth=0
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              git fetch --unshallow origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            else
+              git fetch origin "+refs/heads/${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+            fi
           fi
 
       - name: Set up Python environment

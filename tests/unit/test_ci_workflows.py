@@ -122,6 +122,23 @@ def test_get_git_file_content_missing_ref_raises_actionable_error() -> None:
     assert "baseline" in msg
 
 
+def test_workflows_have_no_invalid_git_fetch_flags() -> None:
+    """Reject non-positive git fetch --depth arguments and swallowed base-ref fetch failures."""
+    import re
+
+    for wf_name in ("tests.yml", "ota-gate.yml"):
+        raw_text = (WORKFLOWS_DIR / wf_name).read_text(encoding="utf-8")
+        assert not re.search(r"git\s+fetch\b[^\n]*--depth(?:=|\s+)0\b", raw_text), (
+            f"{wf_name} passes invalid --depth=0 to git fetch"
+        )
+        assert not re.search(r"git\s+fetch\b[^\n]*\|\|\s*true", raw_text), (
+            f"{wf_name} silently masks git fetch failure with '|| true'"
+        )
+        assert "refs/remotes/origin/${" in raw_text, (
+            f"{wf_name} must fetch PR base ref into refs/remotes/origin/"
+        )
+
+
 def test_ci_artifacts_and_scripts_present() -> None:
     """Architecture ADR and local CI runner exist cleanly."""
     assert (REPO_ROOT / "docs" / "adr" / "0003-ci-gate-architecture.md").is_file()

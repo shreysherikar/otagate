@@ -100,6 +100,17 @@ def validate_workflows() -> None:
     if not isinstance(ota_doc, dict) or not isinstance(tests_doc, dict):
         raise TypeError("Workflow files must parse as YAML mappings")
 
+    for wf_label, wf_raw in (("ota-gate.yml", ota_raw), ("tests.yml", tests_raw)):
+        for line in wf_raw.splitlines():
+            if "git fetch" in line and ("--depth=0" in line or "--depth 0" in line):
+                raise AssertionError(
+                    f"{wf_label} contains invalid git fetch depth 0: {line.strip()}"
+                )
+            if "git fetch" in line and "|| true" in line:
+                raise AssertionError(
+                    f"{wf_label} masks git fetch errors with '|| true': {line.strip()}"
+                )
+
     # Validate ota-gate.yml schema and key requirements
     if ota_doc.get("name") != "ota-gate":
         raise AssertionError(f"Unexpected ota-gate workflow name: {ota_doc.get('name')!r}")

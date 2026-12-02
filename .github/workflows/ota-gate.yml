@@ -82,7 +82,11 @@ jobs:
         run: |
           mkdir -p evidence
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch origin "$PR_BASE_REF" --depth=0 || true
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              git fetch --unshallow origin "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}"
+            else
+              git fetch origin "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}"
+            fi
             BASE_REF=$(git merge-base "origin/$PR_BASE_REF" HEAD)
             HEAD_REF="HEAD"
             export OTAGATE_PR_BASE_SHA="$PR_BASE_SHA"
