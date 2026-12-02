@@ -121,7 +121,7 @@ Both `otagate gate` and the web/REST API (`otagate serve`) evaluate **committed 
 - **Wrong-diff control:** Telling our selector the wrong modified block (`ours_wrongdiff`) matches `ours` (`N = 100`: `0.9604` vs `0.9562` on `hand_all`; `0.9827` vs `0.9837` on `auto_all`), establishing that **the AST diff sets the test tier budget, not the scenario choice**.
 - **Surrogate search:** Under its `150`-run experimental budget, Gaussian-process active search (`search`) performed similarly to random sampling (`hand_all` at `N = 150`: `0.7854` vs `0.7938`) and is excluded from the production gate.
 
-For the full boundaries and implemented/planned breakdown, read [LIMITATIONS.md](LIMITATIONS.md) and [docs/STATUS.yaml](docs/STATUS.yaml).
+For the full boundaries and implemented/planned breakdown, read [LIMITATIONS.md](LIMITATIONS.md) and [docs/STATUS.yaml](docs/STATUS.yaml). For module layout and extension guides, demo walk-throughs, benchmark measurements, release history, and contributor rules, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md), [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Release Branches & Demo Pull Requests
 
@@ -158,8 +158,12 @@ otagate/
 │   ├── oracle.yaml              # Differential safety tolerances
 │   └── tiers.yaml               # Risk score thresholds & budgets (20 / 100 / 500)
 ├── docs/
+│   ├── ARCHITECTURE.md          # Module layout, event schema, evidence layout & extension guides
+│   ├── DEMO_SCRIPT.md           # 5-minute walk-through with timings and fallback captures
+│   ├── PERFORMANCE.md           # Before/after CLI import profiles & benchmark timings
 │   ├── STATUS.yaml              # Implemented vs planned capabilities served at /api/status
 │   ├── adr/0003-ci-gate-architecture.md
+│   ├── assets/fallback/         # Offline demo fallback PNGs (r00 GO, r11 NO-GO & replay)
 │   └── assets/screens/          # Tracked Light-theme Gate & Proof UI screenshots
 ├── firmware/
 │   ├── aeb/controller.py        # Production-structured Python/Numba AEB controller
@@ -177,7 +181,9 @@ otagate/
 ├── web/                         # Offline React + TypeScript + Vite SPA
 ├── .gitattributes
 ├── .gitignore
+├── CHANGELOG.md                 # Project release notes and changelog
 ├── constraints.txt              # Pinned scientific stack matching golden results
+├── CONTRIBUTING.md              # Local setup, checks, and contribution guidelines
 ├── LIMITATIONS.md               # Honest scope & method limits served at /api/limitations
 ├── playwright.config.ts
 ├── pyproject.toml
