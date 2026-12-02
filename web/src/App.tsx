@@ -107,6 +107,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="top-nav">
         <div className="brand-group">
           <span className="brand-mark">OTA-Gate</span>
@@ -159,7 +162,7 @@ export function App() {
         </nav>
       </header>
 
-      <main className="main-content">
+      <main id="main-content" tabIndex={-1} className="main-content">
         {backendError ? (
           <section className="card" role="alert">
             <h2 className="card-title" style={{ color: "var(--red-text)", marginBottom: 8 }}>

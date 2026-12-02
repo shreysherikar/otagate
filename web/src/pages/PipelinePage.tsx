@@ -16,6 +16,8 @@ export function PipelinePage() {
 
         <pre
           className="mono"
+          tabIndex={0}
+          aria-label="CLI pipeline commands"
           style={{
             background: "var(--code-bg)",
             color: "var(--code-fg)",

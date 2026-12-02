@@ -440,9 +440,11 @@ export function CounterexampleReplay({
           <span className="badge badge-red">Candidate: dashed</span>
         </div>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div role="tablist" aria-label="Counterexample views" style={{ display: "flex", gap: 8 }}>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === "replay"}
             className={`btn btn-sm ${activeTab === "replay" ? "btn-primary" : ""}`}
             onClick={() => setActiveTab("replay")}
           >
@@ -451,6 +453,8 @@ export function CounterexampleReplay({
           {shrunk && (
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "shrunk"}
               className={`btn btn-sm ${activeTab === "shrunk" ? "btn-primary" : ""}`}
               onClick={() => setActiveTab("shrunk")}
             >

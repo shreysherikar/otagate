@@ -39,6 +39,9 @@ def build_and_stage_web(repo_root: Path = REPO_ROOT) -> Path:
 
     if pkg_dist_dir.exists():
         shutil.rmtree(pkg_dist_dir)
+    stale_build_dist = repo_root / "build" / "lib" / "otagate" / "web_dist"
+    if stale_build_dist.exists():
+        shutil.rmtree(stale_build_dist)
     shutil.copytree(dist_dir, pkg_dist_dir)
     return pkg_dist_dir
 
