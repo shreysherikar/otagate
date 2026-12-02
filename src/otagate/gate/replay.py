@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from otagate.git_refs import RefResolutionError, resolve_git_ref
 from otagate.sim.build import build_engine
 from otagate.sim.scenario import Scenario
 from otagate.sim.trace import trace
@@ -50,16 +51,19 @@ def _resolve_head_controller_source(
     file_path: str = "firmware/aeb/controller.py",
 ) -> str:
     """Resolve candidate controller source from head_sha or CI PR provenance fallback."""
-    head_sha = str(prov["head_sha"])
+    head_ref = str(prov["head_sha"])
     try:
-        return get_git_content_by_sha(repo_root, head_sha, file_path)
-    except subprocess.CalledProcessError:
-        pr_head_sha = prov.get("pr_head_sha")
-        if not pr_head_sha:
+        _, resolved_head = resolve_git_ref(repo_root, head_ref)
+        return get_git_content_by_sha(repo_root, resolved_head, file_path)
+    except (RefResolutionError, subprocess.CalledProcessError):
+        pr_head_ref = prov.get("pr_head_sha")
+        if not pr_head_ref:
             raise
-        merge_base_parent = str(prov.get("pr_base_sha") or prov["base_sha"])
+        _, resolved_pr_head = resolve_git_ref(repo_root, str(pr_head_ref))
+        merge_base_raw = str(prov.get("pr_base_sha") or prov["base_sha"])
+        _, resolved_merge_base = resolve_git_ref(repo_root, merge_base_raw)
         merge_proc = subprocess.run(
-            ["git", "merge-tree", "--write-tree", merge_base_parent, str(pr_head_sha)],
+            ["git", "merge-tree", "--write-tree", resolved_merge_base, resolved_pr_head],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
@@ -109,7 +113,7 @@ def replay(
     with open(provenance_path, "r", encoding="utf-8") as f:
         prov = json.load(f)
 
-    base_sha = prov["base_sha"]
+    _, base_sha = resolve_git_ref(repo_root, str(prov["base_sha"]))
 
     ce_dir = ev_path / "counterexamples" / str(counterexample_index)
     scenario_path = ce_dir / "scenario.json"

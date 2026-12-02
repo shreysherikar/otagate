@@ -43,6 +43,12 @@ from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
 from otagate.gate.evidence import compute_file_hash
 from otagate.gate.replay import replay
+from otagate.git_refs import (
+    RefResolutionError,
+    list_release_refs,
+    list_repo_refs,
+    resolve_git_ref,
+)
 from otagate.risk.graph import ImpactGraph
 from otagate.risk.score import TierConfig, risk
 from otagate.service.schemas import (
@@ -86,7 +92,6 @@ from otagate.service.schemas import (
 )
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _TRACE_SERIES = (
     "t",
     "ego_x",
@@ -103,73 +108,17 @@ _TRACE_SERIES = (
 
 
 def _list_repo_refs(repo_root: Path) -> dict[str, tuple[str, str]]:
-    """Return mapping of short ref name -> (commit_sha, subject) for branches and tags."""
-    cmd = [
-        "git",
-        "for-each-ref",
-        "--format=%(refname:short)%09%(objectname)%09%(subject)",
-        "refs/heads",
-        "refs/tags",
-    ]
-    res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, check=True)
-    refs: dict[str, tuple[str, str]] = {}
-    for line in res.stdout.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t", 2)
-        if len(parts) >= 2:
-            ref_name = parts[0]
-            sha = parts[1]
-            subject = parts[2] if len(parts) > 2 else ""
-            refs[ref_name] = (sha, subject)
-    return refs
+    """Return mapping of short ref name -> (commit_sha, subject) for branches, tags, and origin."""
+    return list_repo_refs(repo_root)
 
 
 def _validate_and_resolve_ref(repo_root: Path, ref: str) -> str:
-    """Validate ref against repository branches/tags/commits to prevent injection or traversal."""
-    if (
-        not ref
-        or ".." in ref
-        or "\\" in ref
-        or ref.startswith(("-", "/"))
-        or any(ch.isspace() or ord(ch) < 32 for ch in ref)
-    ):
-        raise HTTPException(status_code=400, detail=f"Invalid repository ref: {ref!r}")
-
-    refs = _list_repo_refs(repo_root)
-    if ref in refs:
-        return refs[ref][0]
-
-    if ref == "HEAD":
-        res = subprocess.run(
-            ["git", "rev-parse", "--verify", "HEAD^{commit}"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res.returncode == 0:
-            return res.stdout.strip()
-
-    if _COMMIT_SHA_RE.match(ref):
-        res_type = subprocess.run(
-            ["git", "cat-file", "-t", ref],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res_type.returncode == 0 and res_type.stdout.strip() == "commit":
-            res_sha = subprocess.run(
-                ["git", "rev-parse", ref],
-                cwd=str(repo_root),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            return res_sha.stdout.strip()
-
-    raise HTTPException(status_code=400, detail=f"Unknown repository ref: {ref!r}")
+    """Validate ref against repository branches/tags/origin/commits to prevent traversal."""
+    try:
+        _, sha = resolve_git_ref(repo_root, ref, strict_repo_refs=True)
+        return sha
+    except RefResolutionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _get_git_content(repo_root: Path, rev: str, path: str) -> str:
@@ -471,9 +420,7 @@ class RunManager:
         else:
             return []
 
-        release_items = sorted(
-            (r, sha, subj) for r, (sha, subj) in refs.items() if r.startswith("release/")
-        )
+        release_items = list_release_refs(self.repo_root)
         cache_key = (base_sha, tuple((r, sha) for r, sha, _ in release_items))
         with self._lock:
             if self._releases_cache_key == cache_key and self._releases_cache_val is not None:

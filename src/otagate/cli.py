@@ -24,6 +24,7 @@ from otagate.experiments.stream import run_stream_simulation
 from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
 from otagate.gate.replay import replay
+from otagate.git_refs import RefResolutionError, list_release_refs, resolve_git_ref
 from otagate.risk.graph import ImpactGraph
 from otagate.risk.score import TierConfig, risk
 from otagate.service.schemas import (
@@ -75,44 +76,11 @@ def _resolve_repo_root(repo: Path | None) -> Path:
 
 def _resolve_cli_ref(repo_root: Path, ref: str) -> tuple[str, str]:
     """Resolve a git ref (or unambiguous glob pattern like release/r11-*) to (ref_name, sha)."""
-    res = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode == 0:
-        return ref, res.stdout.strip()
-
-    if any(ch in ref for ch in ("*", "?")):
-        glob_res = subprocess.run(
-            [
-                "git",
-                "for-each-ref",
-                "--format=%(refname:short)%09%(objectname)",
-                f"refs/heads/{ref}",
-                f"refs/tags/{ref}",
-            ],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        matches = [line.split("\t", 1) for line in glob_res.stdout.splitlines() if "\t" in line]
-        if len(matches) == 1:
-            return matches[0][0].strip(), matches[0][1].strip()
-        if len(matches) > 1:
-            names = ", ".join(m[0] for m in matches)
-            typer.secho(
-                f"Error: ambiguous git reference pattern '{ref}': matches {names}",
-                fg=typer.colors.RED,
-                err=True,
-            )
-            raise typer.Exit(code=2)
-
-    typer.secho(f"Error: git reference not found: {ref}", fg=typer.colors.RED, err=True)
-    raise typer.Exit(code=2)
+    try:
+        return resolve_git_ref(repo_root, ref, allow_glob=True)
+    except RefResolutionError as exc:
+        typer.secho(f"Error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
 
 
 def _check_git_ref(repo_root: Path, ref: str) -> str:
@@ -890,28 +858,12 @@ def releases_list(
     cfg = _load_configs(repo_root)
     base_sha = _check_git_ref(repo_root, base)
 
-    res = subprocess.run(
-        [
-            "git",
-            "for-each-ref",
-            "--format=%(refname:short)%09%(objectname)%09%(subject)",
-            "refs/heads/release",
-        ],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
     mapper = ControllerASTMapper(cfg.blocks_yaml)
     graph = ImpactGraph(cfg.impact_graph_yaml)
     tier_cfg = TierConfig.from_yaml(cfg.tiers_yaml)
 
     rows: list[dict[str, Any]] = []
-    for line in sorted(res.stdout.splitlines()):
-        if not line.strip():
-            continue
-        ref, sha, subject = (line.split("\t", 2) + ["", ""])[:3]
+    for ref, sha, subject in list_release_refs(repo_root):
         cf = changed_files(repo_root, base=base_sha, head=sha)
         old_srcs: dict[str, str] = {}
         new_srcs: dict[str, str] = {}
@@ -964,6 +916,7 @@ def doctor(
     """Check environment health, git refs, configuration files, corpus, and Numba compile."""
     repo_root = _resolve_repo_root(repo)
     all_ok = True
+    has_warn = False
     exit_err = 2
 
     def _report(ok: bool, name: str, detail: str) -> None:
@@ -973,6 +926,11 @@ def doctor(
         typer.secho(f"{label} {name:<24} {detail}", fg=color)
         if not ok:
             all_ok = False
+
+    def _report_warn(name: str, detail: str) -> None:
+        nonlocal has_warn
+        has_warn = True
+        typer.secho(f"[WARN] {name:<24} {detail}", fg=typer.colors.YELLOW)
 
     # 1. Python version
     py_ver = sys.version_info
@@ -996,12 +954,12 @@ def doctor(
     )
 
     # 3. Git repository & baseline ref
-    git_ok = False
-    git_detail = ""
     base_src = ""
     base_hash = ""
+    release_refs = list_release_refs(repo_root)
+    n_releases = len(release_refs)
     res_git = subprocess.run(
-        ["git", "rev-parse", "--verify", "baseline^{commit}"],
+        ["git", "rev-parse", "--verify", "refs/tags/baseline^{commit}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -1009,14 +967,6 @@ def doctor(
     )
     if res_git.returncode == 0:
         base_sha = res_git.stdout.strip()
-        res_rel = subprocess.run(
-            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/release"],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        n_releases = len([x for x in res_rel.stdout.splitlines() if x.strip()])
         res_src = subprocess.run(
             ["git", "show", f"{base_sha}:firmware/aeb/controller.py"],
             cwd=str(repo_root),
@@ -1027,13 +977,30 @@ def doctor(
         if res_src.returncode == 0:
             base_src = res_src.stdout
             base_hash = hashlib.sha256(base_src.encode("utf-8")).hexdigest()
-            git_ok = True
-            git_detail = f"baseline={base_sha[:8]}, release branches={n_releases}"
+            if n_releases > 0:
+                _report(
+                    True,
+                    "Git repository",
+                    f"baseline={base_sha[:8]}, release branches={n_releases}",
+                )
+            else:
+                _report_warn(
+                    "Git repository",
+                    f"baseline={base_sha[:8]}, release branches=0; run: "
+                    'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"',
+                )
         else:
-            git_detail = "baseline lacks firmware/aeb/controller.py"
+            _report(False, "Git repository", "baseline lacks firmware/aeb/controller.py")
     else:
-        git_detail = f"missing baseline git ref in {repo_root}"
-    _report(git_ok, "Git repository", git_detail)
+        _report_warn("Baseline tag", "missing 'baseline' tag; run: git fetch origin tag baseline")
+        if n_releases > 0:
+            _report(True, "Release branches", f"release branches={n_releases}")
+        else:
+            _report_warn(
+                "Release branches",
+                "release branches=0; run: "
+                'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"',
+            )
 
     # 4. Config YAML files
     cfg = GateConfig.load_default(repo_root)
@@ -1110,7 +1077,10 @@ def doctor(
     _report(comp_ok, "Numba engine compile", comp_detail)
 
     if all_ok:
-        typer.secho("All diagnostics passed.", fg=typer.colors.GREEN)
+        if has_warn:
+            typer.secho("Diagnostics completed with warnings.", fg=typer.colors.YELLOW)
+        else:
+            typer.secho("All diagnostics passed.", fg=typer.colors.GREEN)
         raise typer.Exit(code=0)
 
     typer.secho("One or more diagnostics failed.", fg=typer.colors.RED, err=True)

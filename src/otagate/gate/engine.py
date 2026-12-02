@@ -18,6 +18,7 @@ from otagate.gate.config import GateConfig
 from otagate.gate.coverage import CoverageTracker
 from otagate.gate.evidence import compute_file_hash, write_evidence_pack
 from otagate.gate.shrink import shrink_counterexample
+from otagate.git_refs import resolve_git_ref
 from otagate.risk.graph import ImpactGraph
 from otagate.risk.score import TierConfig, risk
 from otagate.service.schemas import (
@@ -69,16 +70,9 @@ def _get_git_content(repo_root: Path, rev: str, path: str) -> str:
 
 
 def _resolve_rev(repo_root: Path, rev: str) -> str:
-    """Resolve a git reference or branch name to its full 40-character commit SHA."""
-    cmd = ["git", "rev-parse", rev]
-    res = subprocess.run(
-        cmd,
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return res.stdout.strip()
+    """Resolve a git reference or branch name (local or origin fallback) to its commit SHA."""
+    _, sha = resolve_git_ref(repo_root, rev)
+    return sha
 
 
 def _reached(x: np.ndarray, seed: int, kind: int, engine_base: Engine) -> bool:

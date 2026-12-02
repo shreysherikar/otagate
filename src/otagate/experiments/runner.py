@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from otagate.corpus.corpus import Corpus, wrong_func
+from otagate.git_refs import RefResolutionError, resolve_git_ref
 from otagate.sim.build import Engine, build_engine
 from otagate.sim.oracle import Judgement, OracleConfig, judge
 from otagate.sim.scenario import RunResult, Scenario
@@ -38,9 +39,19 @@ HAND_BRANCHES: dict[int, tuple[str, str]] = {
 
 
 def get_git_file_content(repo_root: Path, ref: str, filepath: str) -> str:
-    """Read file content from git ref without checking out."""
+    """Read file content from git ref (local or origin fallback) without checking out."""
+    try:
+        _, resolved_sha = resolve_git_ref(repo_root, ref)
+    except RefResolutionError as exc:
+        raise RuntimeError(
+            f"Missing git ref '{ref}' while reading '{filepath}' in {repo_root} ({exc}). "
+            "Ensure local release/* branches and the 'baseline' tag exist, e.g. run: "
+            "git fetch origin '+refs/heads/release/*:refs/heads/release/*' "
+            "refs/tags/baseline:refs/tags/baseline"
+        ) from exc
+
     res = subprocess.run(
-        ["git", "show", f"{ref}:{filepath}"],
+        ["git", "show", f"{resolved_sha}:{filepath}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
