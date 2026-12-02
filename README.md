@@ -167,7 +167,11 @@ otagate/
   ```bash
   python scripts/reproduce_all.py
   ```
-- **Individual CLI commands:** Run any individual stage via `otagate experiment run`, `otagate experiment analyze`, `otagate experiment stream`, or `otagate experiment sensitivity`.
+- **Individual CLI commands:** Run any individual computation via `otagate experiment run`, `otagate experiment analyze`, `otagate experiment stream`, or `otagate experiment sensitivity`.
+- **Slow full sensitivity check:** Default `pytest -q` checks the full `results/stream.json` table and the `size=300, corpus_0` sensitivity subset. To regenerate all `5` corpus sizes (`300`–`6000`) x `5` corpora (`~15 min`):
+  ```bash
+  pytest -q -m slow tests/integration/test_stream_sensitivity.py
+  ```
 - **Golden & release provenance:** [scripts/freeze_golden.py](scripts/freeze_golden.py) documents how the immutable files and SHA-256 checksums in `golden/` were generated from `research/`. [scripts/make_releases.py](scripts/make_releases.py) documents how the `39` `release/*` branches were generated from `baseline`. Neither provenance script needs to run during normal verification; both `golden/` and existing `release/*` branches remain frozen.
 
 ## Running Tests and Local CI

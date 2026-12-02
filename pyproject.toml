@@ -53,6 +53,10 @@ exclude = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+addopts = "-m 'not slow'"
+markers = [
+    "slow: full-scale multi-corpus sensitivity regeneration excluded from default runs (-m 'not slow')",
+]
 
 [tool.mypy]
 python_version = "3.12"
