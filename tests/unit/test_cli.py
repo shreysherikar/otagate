@@ -1078,3 +1078,117 @@ def test_cli_github_go_comment_and_report_reproducible_in_ci_and_local(
     assert "--head HEAD" not in repro_md_ci
     assert "--head HEAD" not in report_html_ci
     assert f">{r00_sha} ({r00_sha[:8]})<" in report_html_ci
+
+
+def test_cli_gate_refuses_dirty_working_tree_without_allow_dirty(tmp_path: Path) -> None:
+    """otagate gate exits 2 on dirty working trees unless --allow-dirty is passed."""
+    repo_dir = tmp_path / "dirty_repo"
+    repo_dir.mkdir()
+    shutil.copytree(REPO_ROOT / "config", repo_dir / "config")
+    baseline_ctrl = _git_output(REPO_ROOT, "show", "baseline:firmware/aeb/controller.py")
+    (repo_dir / "firmware" / "aeb").mkdir(parents=True)
+    (repo_dir / "firmware" / "aeb" / "controller.py").write_text(baseline_ctrl, encoding="utf-8")
+    (repo_dir / "firmware" / "hmi").mkdir(parents=True)
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB active"\n', encoding="utf-8"
+    )
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
+    subprocess.check_call(["git", "init", "-b", "main"], cwd=str(repo_dir))
+    subprocess.check_call(["git", "add", "config", "firmware"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "baseline",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.check_call(["git", "tag", "baseline"], cwd=str(repo_dir))
+    subprocess.check_call(["git", "checkout", "-B", "release/r00-refactor"], cwd=str(repo_dir))
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB ready"\n', encoding="utf-8"
+    )
+    subprocess.check_call(["git", "add", "firmware/hmi/strings.py"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "chore(hmi): refactor",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    # Modify tracked file -> dirty tree blocked with exit 2
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "dirty edit"\n', encoding="utf-8"
+    )
+    corpus_path = REPO_ROOT / "golden" / "corpus.npz"
+    res_blocked = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r00-refactor",
+            "--corpus",
+            str(corpus_path),
+            "--evidence-dir",
+            str(tmp_path / "ev1"),
+            "--repo",
+            str(repo_dir),
+        ],
+    )
+    assert res_blocked.exit_code == 2
+    assert "uncommitted changes" in res_blocked.output
+    assert "--allow-dirty" in res_blocked.output
+
+    # Passing --allow-dirty allows the gate to evaluate committed refs cleanly
+    res_allowed = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r00-refactor",
+            "--allow-dirty",
+            "--corpus",
+            str(corpus_path),
+            "--evidence-dir",
+            str(tmp_path / "ev2"),
+            "--repo",
+            str(repo_dir),
+        ],
+    )
+    assert res_allowed.exit_code == 0, res_allowed.output
+
+    # Help text for gate and serve documents --allow-dirty and committed-ref-only API
+    gate_help = runner.invoke(app, ["gate", "--help"])
+    serve_help = runner.invoke(app, ["serve", "--help"])
+    assert gate_help.exit_code == 0 and "--allow-dirty" in gate_help.output
+    assert "committed local refs only" in gate_help.output.lower()
+    assert serve_help.exit_code == 0 and "committed local refs only" in serve_help.output.lower()

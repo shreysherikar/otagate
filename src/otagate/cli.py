@@ -90,6 +90,33 @@ def _check_git_ref(repo_root: Path, ref: str) -> str:
     return sha
 
 
+def _ensure_clean_working_tree(repo_root: Path) -> None:
+    """Exit with code 2 when the repository working tree has uncommitted changes."""
+    res = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        typer.secho(
+            f"Error: unable to inspect git working tree in {repo_root}: {res.stderr.strip()}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if res.stdout.strip():
+        typer.secho(
+            "Error: working tree has uncommitted changes; both the gate CLI and the web API "
+            "use committed local refs only (working-tree edits are ignored). Commit or stash "
+            "changes, or pass --allow-dirty to proceed.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+
 def _get_git_file(repo_root: Path, rev: str, rel_path: str) -> str:
     """Read file content at git revision via git show."""
     res = subprocess.run(
@@ -331,8 +358,18 @@ def gate(
         str | None,
         typer.Option("--pr-head-sha", help="Pull request head commit SHA for CI provenance."),
     ] = None,
+    allow_dirty: Annotated[
+        bool,
+        typer.Option(
+            "--allow-dirty",
+            help=(
+                "Allow running the gate when the working tree has uncommitted changes "
+                "(both CLI and web API use committed local refs only)."
+            ),
+        ),
+    ] = False,
 ) -> None:
-    """Run the OTA-Gate verification pipeline between BASE and HEAD."""
+    """Run the OTA-Gate verification pipeline between committed BASE and HEAD refs."""
     if fmt not in ("text", "json", "github"):
         typer.secho(
             f"Configuration error: unsupported format '{fmt}' (expected text, json, or github)",
@@ -342,6 +379,8 @@ def gate(
         raise typer.Exit(code=3)
 
     repo_root = _resolve_repo_root(repo)
+    if not allow_dirty:
+        _ensure_clean_working_tree(repo_root)
     cfg = _load_configs(repo_root, evidence_dir=evidence_dir)
 
     corpus_path = corpus.resolve() if corpus is not None else (repo_root / "golden" / "corpus.npz")
@@ -1123,7 +1162,7 @@ def serve(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
     corpus: Annotated[Path | None, typer.Option("--corpus", help="Corpus .npz path.")] = None,
 ) -> None:
-    """Start the OTA-Gate FastAPI REST/SSE server."""
+    """Start the OTA-Gate FastAPI REST/SSE server (uses committed local refs only)."""
     from otagate.service.api import create_app
 
     repo_root = _resolve_repo_root(repo)

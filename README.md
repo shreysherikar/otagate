@@ -70,6 +70,8 @@ cd web && npm ci && npm run build
 
 A standard `git clone` fetches tags (`baseline`) and remote-tracking `origin/release/*` refs; no manual branch fetch is needed because `otagate` CLI, API, `gate`, and `replay` automatically fall back to `origin/<ref>`. If you used `--single-branch` or `--no-tags`, run `git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"` and `git fetch origin tag baseline` first.
 
+Both `otagate gate` and the web/REST API (`otagate serve`) evaluate **committed local git refs only** (uncommitted working-tree edits are ignored, and uploaded code is never accepted). By default, `otagate gate` refuses to run on a dirty working tree (exit code `2`) unless `--allow-dirty` is passed.
+
 ## How the Gate Works
 
 1. **Git Diff Extraction ([src/otagate/diff/gitdiff.py](src/otagate/diff/gitdiff.py)):** Compares `--base` against `--head`, normalising paths including brace renames and separating non-safety paths (`firmware/hmi/**`, `docs/**`, repo tooling) from safety-critical firmware (`firmware/aeb/controller.py` and other files under `firmware/`).
@@ -87,7 +89,7 @@ A standard `git clone` fetches tags (`baseline`) and remote-tracking `origin/rel
 |---|---|
 | `0` | `GO` (no regression found within budget), or `otagate replay` reproduced, or check command succeeded |
 | `1` | `NO-GO` (regression counterexample found), or `otagate replay` mismatch |
-| `2` | Operational / git / I/O error (missing or unknown git ref, missing corpus file, missing evidence pack) |
+| `2` | Operational / git / I/O error (dirty working tree without `--allow-dirty`, missing or unknown git ref, missing corpus file, missing evidence pack) |
 | `3` | Configuration error (invalid YAML config, unsupported `--format`, or `--base` controller differs from corpus baseline) |
 
 ## Honest Boundaries & Results Summary
