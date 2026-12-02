@@ -27,6 +27,9 @@ jobs:
         run: |
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=0
+          fi
 
       - name: Set up Python environment
         uses: actions/setup-python@v5
@@ -66,6 +69,9 @@ jobs:
         run: |
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=0
+          fi
 
       - name: Set up Python environment
         uses: actions/setup-python@v5
@@ -108,6 +114,9 @@ jobs:
         run: |
           git fetch origin '+refs/heads/release/*:refs/heads/release/*'
           git rev-parse --verify --quiet baseline >/dev/null || git fetch origin refs/tags/baseline:refs/tags/baseline
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            git fetch origin "${{ github.base_ref }}" --depth=0
+          fi
 
       - name: Set up Python environment
         uses: actions/setup-python@v5

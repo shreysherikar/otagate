@@ -1,8 +1,12 @@
 """Tests for the Typer CLI commands and documented exit codes."""
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from otagate.cli import app
@@ -74,6 +78,7 @@ def test_cli_gate_r00_go_exit_0(tmp_path: Path) -> None:
     assert "Runs executed   : 20" in res.output
     assert "Verdict         : GO" in res.output
     assert "No regression found within this budget" in res.output
+    assert "proof of safety" not in res.output.lower()
     assert "otagate replay" not in res.output
     assert "otagate gate --base baseline --head release/r00-refactor --seed 1" in res.output
 
@@ -168,6 +173,23 @@ def test_cli_gate_error_exit_codes(tmp_path: Path) -> None:
         ],
     )
     assert mismatch.exit_code == 3
+
+    # Default golden/corpus.npz against a modified --base controller also exits 3
+    non_base_mismatch = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "release/r05-brake-demand-reduced",
+            "--head",
+            "release/r11-lowgrip-trigger-floor",
+            "--evidence-dir",
+            str(tmp_path / "ev_mismatch"),
+            "--repo",
+            str(REPO_ROOT),
+        ],
+    )
+    assert non_base_mismatch.exit_code == 3
 
 
 def test_cli_gate_github_json_and_events(tmp_path: Path) -> None:
@@ -315,12 +337,74 @@ def test_cli_gate_github_markdown_never_claims_safe_and_handles_go_nogo(tmp_path
             assert "otagate replay" in res.output
 
 
-def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
-    """CI provenance flags record PR SHAs and replay resolves absent merge SHAs via pr_head_sha."""
-    import os
-    import subprocess
+def _git_output(repo_root: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    return subprocess.check_output(["git", *args], cwd=str(repo_root), env=env, text=True).strip()
 
+
+def _resolve_target_base_sha(repo_root: Path) -> str:
+    """Resolve the PR target-branch baseline SHA safely in both local and CI merge checkouts.
+
+    In GitHub Actions pull_request workflows, HEAD is a synthetic merge commit
+    (refs/pull/<n>/merge) whose tree already contains the PR changes. Prefer the
+    explicit PR base commit over HEAD in that context.
+    """
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if event_path:
+        try:
+            payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = {}
+        pr_base = (
+            payload.get("pull_request", {}).get("base", {}).get("sha")
+            if isinstance(payload, dict)
+            else None
+        )
+        if isinstance(pr_base, str) and pr_base.strip():
+            try:
+                return _git_output(
+                    repo_root, "rev-parse", "--verify", f"{pr_base.strip()}^{{commit}}"
+                )
+            except subprocess.CalledProcessError:
+                pass
+
+    base_ref = os.environ.get("GITHUB_BASE_REF", "").strip()
+    if base_ref:
+        for candidate in (f"origin/{base_ref}", base_ref):
+            try:
+                return _git_output(repo_root, "rev-parse", "--verify", f"{candidate}^{{commit}}")
+            except subprocess.CalledProcessError:
+                continue
+
+    head_sha = _git_output(repo_root, "rev-parse", "HEAD")
+    parents = _git_output(repo_root, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    if len(parents) == 3:
+        parent1 = parents[1]
+        try:
+            baseline_ctrl = _git_output(
+                repo_root, "rev-parse", "baseline:firmware/aeb/controller.py"
+            )
+            parent1_ctrl = _git_output(
+                repo_root, "rev-parse", f"{parent1}:firmware/aeb/controller.py"
+            )
+            head_ctrl = _git_output(repo_root, "rev-parse", "HEAD:firmware/aeb/controller.py")
+            if parent1_ctrl == baseline_ctrl and head_ctrl != baseline_ctrl:
+                return parent1
+        except subprocess.CalledProcessError:
+            pass
+
+    return head_sha
+
+
+def test_cli_ci_provenance_and_replay_on_merge_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CI provenance flags record PR SHAs and replay resolves absent merge SHAs via pr_head_sha."""
     from otagate.gate.replay import replay
+
+    tmp_objects = tmp_path / "git_objects"
+    tmp_objects.mkdir()
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(tmp_objects))
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(REPO_ROOT / ".git" / "objects"))
 
     git_env = {
         **os.environ,
@@ -330,71 +414,78 @@ def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
         "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
     }
 
-    dev_sha = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), text=True
-    ).strip()
-    pr_head_sha = subprocess.check_output(
-        ["git", "rev-parse", "release/r11-lowgrip-trigger-floor"], cwd=str(REPO_ROOT), text=True
-    ).strip()
-    tree_sha = (
-        subprocess.check_output(
-            ["git", "merge-tree", "--write-tree", dev_sha, pr_head_sha],
-            cwd=str(REPO_ROOT),
-            text=True,
-        )
-        .strip()
-        .splitlines()[0]
-    )
-    merge_sha = subprocess.check_output(
-        [
-            "git",
-            "-c",
-            "user.name=OTA-Gate Test",
-            "-c",
-            "user.email=otagate-test@example.invalid",
-            "commit-tree",
-            tree_sha,
-            "-p",
-            dev_sha,
-            "-p",
-            pr_head_sha,
-            "-m",
-            "test-temp-merge",
-        ],
-        cwd=str(REPO_ROOT),
+    target_base_sha = _resolve_target_base_sha(REPO_ROOT)
+    pr_head_sha = _git_output(REPO_ROOT, "rev-parse", "release/r11-lowgrip-trigger-floor")
+    assert target_base_sha != pr_head_sha
+
+    tree_sha = _git_output(
+        REPO_ROOT, "merge-tree", "--write-tree", target_base_sha, pr_head_sha
+    ).splitlines()[0]
+    merge_sha = _git_output(
+        REPO_ROOT,
+        "-c",
+        "user.name=OTA-Gate Test",
+        "-c",
+        "user.email=otagate-test@example.invalid",
+        "commit-tree",
+        tree_sha,
+        "-p",
+        target_base_sha,
+        "-p",
+        pr_head_sha,
+        "-m",
+        "test-temp-merge",
         env=git_env,
-        text=True,
-    ).strip()
+    )
+
+    changed_files = _git_output(
+        REPO_ROOT, "diff", "--name-only", target_base_sha, merge_sha
+    ).splitlines()
+    assert "firmware/aeb/controller.py" in changed_files
 
     ev_dir = tmp_path / "evidence"
+    events_path = tmp_path / "events.ndjson"
     res = runner.invoke(
         app,
         [
             "gate",
             "--base",
-            dev_sha,
+            target_base_sha,
             "--head",
             merge_sha,
             "--pr-base-sha",
-            dev_sha,
+            target_base_sha,
             "--pr-head-sha",
             pr_head_sha,
             "--evidence-dir",
             str(ev_dir),
+            "--events",
+            str(events_path),
             "--repo",
             str(REPO_ROOT),
         ],
     )
     assert res.exit_code == 1, res.output
 
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    by_type = {ev["type"]: ev for ev in events}
+    assert by_type["impact"]["blocks"] == ["ttc_trigger"]
+    assert by_type["risk"]["tier"] == 2
+    assert by_type["risk"]["score"] == 9.0
+    assert by_type["verdict"]["verdict"] == "NO-GO"
+
     ev_dirs = [p for p in ev_dir.iterdir() if p.is_dir()]
     assert len(ev_dirs) == 1
     pack_dir = ev_dirs[0]
 
     prov = json.loads((pack_dir / "provenance.json").read_text(encoding="utf-8"))
-    assert prov["base_sha"] == dev_sha
+    assert prov["base_sha"] == target_base_sha
     assert prov["head_sha"] == merge_sha
-    assert prov["pr_base_sha"] == dev_sha
+    assert prov["pr_base_sha"] == target_base_sha
     assert prov["pr_head_sha"] == pr_head_sha
 
     # 1. Direct replay against merge commit SHA succeeds
@@ -408,3 +499,161 @@ def test_cli_ci_provenance_and_replay_on_merge_commit(tmp_path: Path) -> None:
     rep_fallback = replay(pack_dir, repo_root=REPO_ROOT)
     assert rep_fallback.success is True
     assert rep_fallback.status == "REPRODUCED"
+
+
+def test_resolve_target_base_sha_handles_local_and_pr_merge_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Base SHA resolution handles local heads and GitHub PR synthetic merge checkouts."""
+    clone_dir = tmp_path / "pr_checkout"
+    clone_dir.mkdir()
+    shutil.copytree(REPO_ROOT / "config", clone_dir / "config")
+    subprocess.check_call(["git", "init"], cwd=str(clone_dir))
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
+
+    base_ctrl = subprocess.check_output(
+        ["git", "show", "baseline:firmware/aeb/controller.py"],
+        cwd=str(REPO_ROOT),
+        text=True,
+    )
+    r11_ctrl = subprocess.check_output(
+        ["git", "show", "release/r11-lowgrip-trigger-floor:firmware/aeb/controller.py"],
+        cwd=str(REPO_ROOT),
+        text=True,
+    )
+    ctrl_file = clone_dir / "firmware" / "aeb" / "controller.py"
+    ctrl_file.parent.mkdir(parents=True, exist_ok=True)
+
+    ctrl_file.write_text(base_ctrl, encoding="utf-8")
+    subprocess.check_call(["git", "add", "firmware/aeb/controller.py"], cwd=str(clone_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "Target base commit",
+        ],
+        cwd=str(clone_dir),
+        env=git_env,
+    )
+    base_sha = _git_output(clone_dir, "rev-parse", "HEAD")
+    subprocess.check_call(["git", "tag", "baseline", base_sha], cwd=str(clone_dir))
+    subprocess.check_call(["git", "update-ref", "refs/heads/main", base_sha], cwd=str(clone_dir))
+    subprocess.check_call(
+        ["git", "update-ref", "refs/remotes/origin/main", base_sha], cwd=str(clone_dir)
+    )
+
+    subprocess.check_call(["git", "checkout", "-B", "pr-r11", base_sha], cwd=str(clone_dir))
+    ctrl_file.write_text(r11_ctrl, encoding="utf-8")
+    subprocess.check_call(["git", "add", "firmware/aeb/controller.py"], cwd=str(clone_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "PR r11 firmware change",
+        ],
+        cwd=str(clone_dir),
+        env=git_env,
+    )
+    pr_head_sha = _git_output(clone_dir, "rev-parse", "HEAD")
+
+    tree_sha = _git_output(
+        clone_dir, "merge-tree", "--write-tree", base_sha, pr_head_sha
+    ).splitlines()[0]
+    pr_merge_sha = _git_output(
+        clone_dir,
+        "-c",
+        "user.name=OTA-Gate Test",
+        "-c",
+        "user.email=otagate-test@example.invalid",
+        "commit-tree",
+        tree_sha,
+        "-p",
+        base_sha,
+        "-p",
+        pr_head_sha,
+        "-m",
+        "Simulated PR merge commit",
+        env=git_env,
+    )
+
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+
+    # 1. Ordinary local checkout on target base commit
+    subprocess.check_call(["git", "checkout", "--detach", base_sha], cwd=str(clone_dir))
+    assert _resolve_target_base_sha(clone_dir) == base_sha
+
+    # 2. PR merge checkout (HEAD == merge(base, r11)) with GITHUB_EVENT_PATH
+    subprocess.check_call(["git", "checkout", "--detach", pr_merge_sha], cwd=str(clone_dir))
+    event_file = tmp_path / "pr_event.json"
+    event_file.write_text(
+        json.dumps({"pull_request": {"base": {"sha": base_sha}, "head": {"sha": pr_head_sha}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_file))
+    assert _resolve_target_base_sha(clone_dir) == base_sha
+
+    # 3. PR merge checkout with GITHUB_BASE_REF (origin/<base_ref>)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    assert _resolve_target_base_sha(clone_dir) == base_sha
+
+    # 4. PR merge checkout with neither GitHub env var set -> parent-1 baseline fallback
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+    resolved_base = _resolve_target_base_sha(clone_dir)
+    assert resolved_base == base_sha
+    assert resolved_base != pr_merge_sha
+
+    # 5. End-to-end gate check using the resolved base in the PR merge checkout
+    events_path = tmp_path / "pr_events.ndjson"
+    ev_dir = tmp_path / "pr_evidence"
+    res = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            resolved_base,
+            "--head",
+            pr_merge_sha,
+            "--pr-base-sha",
+            resolved_base,
+            "--pr-head-sha",
+            pr_head_sha,
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--evidence-dir",
+            str(ev_dir),
+            "--events",
+            str(events_path),
+            "--repo",
+            str(clone_dir),
+        ],
+    )
+    assert res.exit_code == 1, res.output
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    by_type = {ev["type"]: ev for ev in events}
+    assert by_type["impact"]["blocks"] == ["ttc_trigger"]
+    assert by_type["risk"]["tier"] == 2
+    assert by_type["risk"]["score"] == 9.0
+    assert by_type["verdict"]["verdict"] == "NO-GO"
