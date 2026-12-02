@@ -533,7 +533,9 @@ def test_resolve_target_base_sha_handles_local_and_pr_merge_checkout(
     ctrl_file.parent.mkdir(parents=True, exist_ok=True)
 
     ctrl_file.write_text(base_ctrl, encoding="utf-8")
-    subprocess.check_call(["git", "add", "firmware/aeb/controller.py"], cwd=str(clone_dir))
+    subprocess.check_call(
+        ["git", "add", "config", "firmware/aeb/controller.py"], cwd=str(clone_dir)
+    )
     subprocess.check_call(
         [
             "git",
