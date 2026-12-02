@@ -331,3 +331,67 @@ def test_unknown_firmware_files_escalate_as_unmapped(mapper, impact_graph, tier_
     assert risk_comb.tier == 2
     assert risk_comb.budget == 500
     assert risk_comb.score == 9.0
+
+
+def test_gitdiff_brace_rename_preserves_firmware_prefix(tmp_path, mapper):
+    """Regression D-001: brace renames inside firmware/ retain prefix and escalate as unmapped."""
+    import os
+
+    repo_dir = tmp_path / "rename_repo"
+    fw_dir = repo_dir / "firmware" / "aeb"
+    fw_dir.mkdir(parents=True)
+    (fw_dir / "old_mod.py").write_text("X = 1\n", encoding="utf-8")
+
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "t@e.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "t@e.invalid",
+    }
+    subprocess.run(["git", "init", "-q"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo_dir, env=env, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+        cwd=repo_dir,
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "mv", "firmware/aeb/old_mod.py", "firmware/aeb/new_mod.py"],
+        cwd=repo_dir,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "rename",
+        ],
+        cwd=repo_dir,
+        env=env,
+        check=True,
+    )
+
+    cf = changed_files(repo_dir, base="HEAD~1", head="HEAD")
+    assert [c.path for c in cf] == ["firmware/aeb/new_mod.py"]
+
+    res_map = mapper.map_changes(cf, {}, {})
+    assert res_map.unmapped is True
+    assert "firmware/aeb/new_mod.py" in (res_map.warning or "")

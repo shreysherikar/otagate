@@ -436,3 +436,20 @@ def test_api_race_and_coverage_endpoints(client: TestClient) -> None:
     assert set(cov["methods"].keys()) == {"random", "ours"}
     assert cov["methods"]["ours"]["false_activation_checks"] < 0.35
     assert cov["methods"]["random"]["false_activation_checks"] > 0.40
+
+
+def test_api_status_and_limitations_endpoints(client: TestClient) -> None:
+    """Status and limitations endpoints return 200 from docs/STATUS.yaml and LIMITATIONS.md."""
+    st = client.get("/api/status")
+    assert st.status_code == 200
+    st_data = st.json()
+    assert st_data["source_file"] == "docs/STATUS.yaml"
+    assert len(st_data["implemented"]) > 0
+    assert len(st_data["planned"]) > 0
+
+    lim = client.get("/api/limitations")
+    assert lim.status_code == 200
+    assert "text/html" in lim.headers["content-type"]
+    assert "proof of safety" not in lim.text.lower()
+    assert "http://" not in lim.text and "https://" not in lim.text
+    assert "REQ-AEB-01" in lim.text

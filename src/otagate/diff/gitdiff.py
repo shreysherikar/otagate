@@ -1,9 +1,39 @@
 """Git diff extraction utilities."""
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+_BRACE_RENAME_RE = re.compile(r"\{[^{}]*? => ([^{}]*?)\}")
+_DIFF_GIT_HEADER_RE = re.compile(r'^diff --git (?:"a/(.*?)"|a/(\S+)) (?:"b/(.*?)"|b/(\S+))$')
+
+
+def _resolve_numstat_path(raw_path: str) -> str:
+    """Normalise a git --numstat path including brace and plain renames."""
+    norm = raw_path.replace("\\", "/").strip().strip('"')
+    if " => " in norm:
+        if "{" in norm and "}" in norm:
+            norm = _BRACE_RENAME_RE.sub(r"\1", norm)
+            while "//" in norm:
+                norm = norm.replace("//", "/")
+            norm = norm.lstrip("/")
+        else:
+            norm = norm.split(" => ", 1)[-1].strip().strip('"')
+    return norm
+
+
+def _parse_diff_git_b_path(line: str) -> str | None:
+    """Extract the destination path from a `diff --git a/... b/...` header."""
+    m = _DIFF_GIT_HEADER_RE.match(line)
+    if m:
+        b_path = m.group(3) if m.group(3) is not None else m.group(4)
+        return b_path.replace("\\", "/") if b_path is not None else None
+    parts = line.split(" ")
+    if len(parts) >= 4:
+        return parts[-1].removeprefix("b/").strip('"').replace("\\", "/")
+    return None
 
 
 @dataclass(frozen=True)
@@ -106,12 +136,8 @@ def changed_files(
         added = int(added_str) if added_str != "-" else 0
         deleted = int(deleted_str) if deleted_str != "-" else 0
 
-        # Normalise path
-        norm_path = raw_path.replace("\\", "/").strip('"')
-        if " => " in norm_path:
-            # e.g. "base/test.txt" => "head/test.txt" or {base => head}/test.txt
-            parts_arrow = norm_path.split(" => ")
-            norm_path = parts_arrow[-1].strip('"')
+        # Normalise path (handles brace renames `{old => new}`, plain renames, and quotes)
+        norm_path = _resolve_numstat_path(raw_path)
 
         if base_dir is not None and head_dir is not None:
             # strip base/head dir prefix if present
@@ -137,11 +163,8 @@ def changed_files(
     current_file: str | None = None
     for line in u0_out.splitlines():
         if line.startswith("diff --git"):
-            # diff --git a/path b/path
-            parts = line.split(" ")
-            if len(parts) >= 4:
-                b_path = parts[3].removeprefix("b/")
-                norm_b = b_path.replace("\\", "/")
+            norm_b = _parse_diff_git_b_path(line)
+            if norm_b is not None:
                 # Find matching file in files_map
                 current_file = norm_b if norm_b in files_map else None
                 if current_file is None:

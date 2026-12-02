@@ -169,6 +169,50 @@ def _load_configs(repo_root: Path, evidence_dir: Path | None = None) -> GateConf
     return cfg
 
 
+def _load_verified_corpus(
+    repo_root: Path,
+    corpus_path: Path,
+    base_ref_label: str,
+    base_ctrl_hash: str,
+) -> Corpus:
+    """Load corpus and refuse baseline mismatch even when .json sidecar is absent."""
+    try:
+        loaded = Corpus.load(corpus_path, verify_baseline_hash=base_ctrl_hash)
+    except ValueError as exc:
+        typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from exc
+    except (OSError, KeyError) as exc:
+        typer.secho(f"Error loading corpus {corpus_path}: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    if loaded.baseline_hash is None:
+        golden_corpus = (repo_root / "golden" / "corpus.npz").resolve()
+        if corpus_path == golden_corpus:
+            res_base_tag = subprocess.run(
+                ["git", "rev-parse", "--verify", "baseline^{commit}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res_base_tag.returncode == 0:
+                ref_ctrl_src = _get_git_file(
+                    repo_root, res_base_tag.stdout.strip(), "firmware/aeb/controller.py"
+                )
+                ref_ctrl_hash = hashlib.sha256(ref_ctrl_src.encode("utf-8")).hexdigest()
+                if base_ctrl_hash != ref_ctrl_hash:
+                    typer.secho(
+                        f"Configuration error: Corpus {corpus_path.name} matches baseline "
+                        f"({ref_ctrl_hash[:12]}), but --base {base_ref_label} resolves to "
+                        f"controller hash {base_ctrl_hash[:12]}. Build a matching corpus with "
+                        "`otagate corpus build`.",
+                        fg=typer.colors.RED,
+                        err=True,
+                    )
+                    raise typer.Exit(code=3)
+    return loaded
+
+
 def _format_github_markdown(
     base: str,
     head: str,
@@ -321,14 +365,7 @@ def gate(
 
     base_ctrl_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
     base_ctrl_hash = hashlib.sha256(base_ctrl_src.encode("utf-8")).hexdigest()
-    try:
-        loaded_corpus = Corpus.load(corpus_path, verify_baseline_hash=base_ctrl_hash)
-    except ValueError as exc:
-        typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=3) from exc
-    except (OSError, KeyError) as exc:
-        typer.secho(f"Error loading corpus {corpus_path}: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=2) from exc
+    loaded_corpus = _load_verified_corpus(repo_root, corpus_path, base, base_ctrl_hash)
 
     stream_to_stdout = events == "-"
     started_evt: GateStartedEvent | None = None
@@ -484,7 +521,8 @@ def gate(
             )
         else:
             typer.echo(
-                "Note            : No regression found within this budget (not a proof of safety).",
+                "Note            : No regression found within this budget "
+                "(not proof of absence of defects).",
                 err=out_stream_err,
             )
         typer.echo(f"Evidence        : {verdict_evt.evidence_dir}", err=out_stream_err)
@@ -654,12 +692,7 @@ def corpus_verify(
     base_sha = _check_git_ref(repo_root, base)
     base_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
     base_hash = hashlib.sha256(base_src.encode("utf-8")).hexdigest()
-
-    try:
-        loaded = Corpus.load(target, verify_baseline_hash=base_hash)
-    except ValueError as exc:
-        typer.secho(f"Corpus mismatch: {exc}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=3) from exc
+    loaded = _load_verified_corpus(repo_root, target, base, base_hash)
 
     # Verify manifest SHA if verifying golden/corpus.npz
     manifest_p = repo_root / "golden" / "manifest.json"

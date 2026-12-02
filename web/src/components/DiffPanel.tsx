@@ -7,7 +7,7 @@ interface DiffPanelProps {
   unmappedWarning?: boolean;
 }
 
-export function DiffPanel({ diff }: DiffPanelProps) {
+export function DiffPanel({ diff, unmappedWarning = false }: DiffPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -25,8 +25,11 @@ export function DiffPanel({ diff }: DiffPanelProps) {
   }
 
   const allBlocksEmpty = diff.files.every((f) => (f.blocks_touched ?? []).length === 0);
-  const controllerTouched = diff.files.some((f) => f.path.includes("firmware/aeb/controller.py"));
-  const showUnmappedNote = controllerTouched && allBlocksEmpty && diff.patch.trim().length > 0;
+  const safetyFirmwareTouched = diff.files.some(
+    (f) => f.path.startsWith("firmware/") && !f.path.startsWith("firmware/hmi/"),
+  );
+  const showUnmappedNote =
+    unmappedWarning || (safetyFirmwareTouched && allBlocksEmpty && diff.patch.trim().length > 0);
 
   const handleCopy = async () => {
     try {

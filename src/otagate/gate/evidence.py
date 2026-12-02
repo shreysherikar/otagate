@@ -137,7 +137,7 @@ def write_evidence_pack(
             "Kinematic longitudinal plant dynamics with transport delay buffer and jerk rate limit.",
             "Radar sensor modeled with Gaussian range and range-rate noise and packet dropout probability.",
             "Safety requirements evaluate collision prevention (REQ-AEB-01) and false activation resistance (REQ-AEB-02).",
-            "GO indicates no regression counterexample detected within budget; does not constitute a proof of absolute safety.",
+            "GO indicates no regression counterexample detected within budget; does not constitute proof of the absence of defects.",
         ],
     }
     with open(evidence_dir / "verdict.json", "w", encoding="utf-8") as f:

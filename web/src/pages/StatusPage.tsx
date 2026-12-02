@@ -24,12 +24,21 @@ const HONEST_PLANNED = [
 
 const HONEST_LIMITATIONS = [
   "Simulated: kinematic AEB model (not CARLA). Lateral geometry is represented as a scalar offset parameter.",
-  "A GO verdict means 'no regression found within this budget', never proof of safety or absence of faults.",
-  "Impact graph risk weights and tier thresholds are placeholders for a real hazard analysis (assumption).",
+  "A GO verdict means 'no regression found within this budget', never proof of the absence of defects.",
+  "Impact graph risk weights and tier thresholds are placeholders for a hazard analysis (assumption).",
   "Differential oracle detects behavioural regressions relative to baseline and cannot detect defects shared identically by both revisions.",
   "The diff determines the test tier budget, not which scenarios fail; scenario selection relies on baseline near-miss replays, probes, and fresh draws.",
   "Security constraint: the gate compiles and executes repository controller code; only verified local repository refs are permitted.",
 ];
+
+function extractBodyFragment(rawHtml: string): string {
+  try {
+    const parsed = new DOMParser().parseFromString(rawHtml, "text/html");
+    return parsed.body?.innerHTML || rawHtml;
+  } catch {
+    return rawHtml;
+  }
+}
 
 export function StatusPage() {
   const [statusData, setStatusData] = useState<StatusResponse | null>(null);
@@ -46,7 +55,7 @@ export function StatusPage() {
       });
     fetchLimitationsHtml()
       .then((html) => {
-        if (active) setLimitsHtml(html);
+        if (active) setLimitsHtml(extractBodyFragment(html));
       })
       .catch(() => {
         if (active) setLimitsHtml(null);
