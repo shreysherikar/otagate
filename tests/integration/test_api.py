@@ -629,3 +629,38 @@ def test_api_serves_bundled_web_dist_and_health_without_git_repo(
     root_resp = bare_client.get("/")
     assert root_resp.status_code == 200
     assert "OTA-Gate Bundled" in root_resp.text
+
+
+def test_api_rejects_mismatched_corpus_baseline_and_missing_corpus(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """API enforces baseline-controller corpus hash parity (409) and clear missing-corpus error (503)."""
+    mismatch_resp = client.post(
+        "/api/gate/runs",
+        json={
+            "base": "release/r05-brake-demand-reduced",
+            "head": "release/r11-lowgrip-trigger-floor",
+            "seed": 1,
+        },
+    )
+    assert mismatch_resp.status_code == 409
+    assert "otagate corpus build" in mismatch_resp.json()["detail"]
+
+    default_cfg = GateConfig.load_default(REPO_ROOT)
+    cfg = GateConfig(
+        blocks_yaml=default_cfg.blocks_yaml,
+        impact_graph_yaml=default_cfg.impact_graph_yaml,
+        tiers_yaml=default_cfg.tiers_yaml,
+        oracle_yaml=default_cfg.oracle_yaml,
+        cache_dir=default_cfg.cache_dir,
+        evidence_dir=tmp_path / "ev_missing_corpus",
+    )
+    missing_client = TestClient(
+        create_app(repo_root=REPO_ROOT, corpus_path=tmp_path / "missing.npz", cfg=cfg)
+    )
+    missing_resp = missing_client.post(
+        "/api/gate/runs",
+        json={"base": "baseline", "head": "release/r00-refactor", "seed": 1},
+    )
+    assert missing_resp.status_code == 503
+    assert "otagate corpus build" in missing_resp.json()["detail"]

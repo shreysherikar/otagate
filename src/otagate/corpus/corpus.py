@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -208,6 +209,62 @@ class Corpus:
             baseline_hash=baseline_hash,
             rng_seed=rng_seed,
         )
+
+
+def verify_corpus_baseline_match(
+    corpus: Corpus,
+    *,
+    corpus_path: Path,
+    repo_root: Path,
+    base_ref_label: str,
+    base_ctrl_hash: str,
+) -> None:
+    """Ensure a loaded corpus matches the resolved base revision's AEB controller hash.
+
+    Checks ``corpus.baseline_hash`` from the JSON sidecar when present, and also checks
+    against ``refs/tags/baseline`` when using the default ``golden/corpus.npz`` without
+    sidecar metadata. Raises ``ValueError`` with remediation instructions on mismatch.
+    """
+    if corpus.baseline_hash is not None:
+        if corpus.baseline_hash != base_ctrl_hash:
+            raise ValueError(
+                f"Corpus baseline mismatch: corpus was built with baseline {corpus.baseline_hash}, "
+                f"but --base {base_ref_label} resolves to controller hash {base_ctrl_hash}. "
+                f"Build a matching corpus with `otagate corpus build --out {corpus_path}`."
+            )
+        return
+
+    golden_corpus = (repo_root / "golden" / "corpus.npz").resolve()
+    if corpus_path.resolve() == golden_corpus:
+        res_base_tag = subprocess.run(
+            ["git", "rev-parse", "--verify", "baseline^{commit}"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res_base_tag.returncode == 0:
+            res_ctrl = subprocess.run(
+                [
+                    "git",
+                    "show",
+                    "--end-of-options",
+                    f"{res_base_tag.stdout.strip()}:firmware/aeb/controller.py",
+                ],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res_ctrl.returncode == 0:
+                ref_ctrl_hash = hashlib.sha256(res_ctrl.stdout.encode("utf-8")).hexdigest()
+                if base_ctrl_hash != ref_ctrl_hash:
+                    raise ValueError(
+                        f"Configuration error: Corpus {corpus_path.name} matches baseline "
+                        f"({ref_ctrl_hash[:12]}), but --base {base_ref_label} resolves to "
+                        f"controller hash {base_ctrl_hash[:12]}. Build a matching corpus with "
+                        "`otagate corpus build`."
+                    )
 
 
 def build_corpus(

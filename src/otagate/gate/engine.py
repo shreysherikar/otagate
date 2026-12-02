@@ -267,6 +267,8 @@ class Gate:
         blocks_sorted = sorted(map_res.blocks)
         impact_data: dict[str, Any] = {
             "blocks": blocks_sorted,
+            "changed_symbols": map_res.changed_symbols,
+            "unmapped": map_res.unmapped,
             "reachable_requirements": [r.model_dump() for r in reachable_reqs],
             "graph_subset": graph_subset,
         }

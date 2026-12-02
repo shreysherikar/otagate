@@ -1,6 +1,7 @@
 """FastAPI REST and Server-Sent Events service for OTA-Gate."""
 
 import csv
+import hashlib
 import html
 import io
 import json
@@ -12,6 +13,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from otagate.corpus.corpus import Corpus
+from otagate.corpus.corpus import Corpus, verify_corpus_baseline_match
 from otagate.diff.astmap import ControllerASTMapper
 from otagate.diff.gitdiff import changed_files
 from otagate.experiments.coverage import run_coverage_report
@@ -264,7 +266,15 @@ class RaceRecord:
 class RunManager:
     """Manages active/cached gate runs and loads shared read-only corpus lazily."""
 
-    def __init__(self, repo_root: Path, corpus_path: Path, cfg: GateConfig) -> None:
+    def __init__(
+        self,
+        repo_root: Path,
+        corpus_path: Path,
+        cfg: GateConfig,
+        *,
+        max_workers: int = 4,
+        max_stored_records: int = 64,
+    ) -> None:
         self.repo_root = repo_root
         self.corpus_path = corpus_path
         self.cfg = cfg
@@ -277,6 +287,36 @@ class RunManager:
         self._coverage_cache: dict[str, dict[str, float]] | None = None
         self._releases_cache_key: tuple[str, tuple[tuple[str, str], ...]] | None = None
         self._releases_cache_val: list[ReleaseInfo] | None = None
+        self._max_stored_records = max(1, max_stored_records)
+        self._executor = ThreadPoolExecutor(
+            max_workers=max(1, max_workers),
+            thread_name_prefix="otagate-api",
+        )
+
+    def _prune_completed_runs_locked(self) -> None:
+        """Bound in-memory run records by evicting oldest completed/failed entries."""
+        while len(self._runs) >= self._max_stored_records:
+            victim_id = next(
+                (rid for rid, rec in self._runs.items() if rec.status != "running"),
+                None,
+            )
+            if victim_id is None:
+                break
+            self._runs.pop(victim_id, None)
+            stale_keys = [k for k, v in self._cache.items() if v == victim_id]
+            for k in stale_keys:
+                self._cache.pop(k, None)
+
+    def _prune_completed_races_locked(self) -> None:
+        """Bound in-memory race records by evicting oldest completed/failed entries."""
+        while len(self._races) >= self._max_stored_records:
+            victim_id = next(
+                (rid for rid, rec in self._races.items() if rec.status != "running"),
+                None,
+            )
+            if victim_id is None:
+                break
+            self._races.pop(victim_id, None)
 
     def get_corpus(self) -> Corpus:
         """Load and cache the baseline scenario corpus in memory."""
@@ -285,9 +325,18 @@ class RunManager:
                 if not self.corpus_path.exists():
                     raise HTTPException(
                         status_code=503,
-                        detail=f"Corpus file not found: {self.corpus_path}",
+                        detail=(
+                            f"Corpus file not found: {self.corpus_path}. "
+                            f"Build one with: otagate corpus build --out {self.corpus_path}"
+                        ),
                     )
-                self._corpus = Corpus.load(self.corpus_path)
+                try:
+                    self._corpus = Corpus.load(self.corpus_path)
+                except (OSError, KeyError, ValueError) as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"Unable to load corpus {self.corpus_path}: {exc}",
+                    ) from exc
             return self._corpus
 
     def get(self, run_id: str) -> GateRunRecord | None:
@@ -353,14 +402,10 @@ class RunManager:
             seeds=req.seeds,
         )
         with self._lock:
+            self._prune_completed_races_locked()
             self._races[race_id] = record
 
-        worker = threading.Thread(
-            target=self._execute_race,
-            args=(record, corpus, harness),
-            daemon=True,
-        )
-        worker.start()
+        self._executor.submit(self._execute_race, record, corpus, harness)
         return RaceStartResponse(race_id=race_id, status="running")
 
     def _execute_race(
@@ -480,7 +525,26 @@ class RunManager:
         """Start or return a cached gate run in a background worker thread."""
         base_sha = _validate_and_resolve_ref(self.repo_root, req.base)
         head_sha = _validate_and_resolve_ref(self.repo_root, req.head)
+        try:
+            base_ctrl_src = _get_git_content(self.repo_root, base_sha, "firmware/aeb/controller.py")
+        except subprocess.CalledProcessError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Base ref {req.base!r} does not contain firmware/aeb/controller.py",
+            ) from exc
+
+        base_ctrl_hash = hashlib.sha256(base_ctrl_src.encode("utf-8")).hexdigest()
         corpus = self.get_corpus()
+        try:
+            verify_corpus_baseline_match(
+                corpus,
+                corpus_path=self.corpus_path,
+                repo_root=self.repo_root,
+                base_ref_label=req.base,
+                base_ctrl_hash=base_ctrl_hash,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
         cache_key = (base_sha, head_sha, req.seed, req.budget, req.full)
         with self._lock:
@@ -494,6 +558,7 @@ class RunManager:
                         cached=True,
                     )
 
+            self._prune_completed_runs_locked()
             run_id = uuid.uuid4().hex[:12]
             record = GateRunRecord(
                 run_id=run_id,
@@ -509,12 +574,7 @@ class RunManager:
             self._runs[run_id] = record
             self._cache[cache_key] = run_id
 
-        worker = threading.Thread(
-            target=self._execute_run,
-            args=(record, corpus),
-            daemon=True,
-        )
-        worker.start()
+        self._executor.submit(self._execute_run, record, corpus)
 
         return GateRunCreateResponse(
             gate_run_id=run_id,
@@ -739,6 +799,8 @@ def create_app(
                     break
 
                 batch, status, err = await anyio.to_thread.run_sync(_wait_for_events, cursor)
+                if await request.is_disconnected():
+                    break
                 saw_terminal = False
                 for idx, evt in batch:
                     cursor = idx + 1

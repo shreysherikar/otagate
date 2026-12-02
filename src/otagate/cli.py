@@ -172,6 +172,9 @@ def _load_configs(repo_root: Path, evidence_dir: Path | None = None) -> GateConf
                 data = yaml.safe_load(f)
             if not isinstance(data, dict):
                 raise TypeError(f"Expected mapping in {p}")
+        from otagate.risk.score import TierConfig
+
+        TierConfig.from_yaml(cfg.tiers_yaml)
     except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:
         typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=3) from exc
@@ -185,42 +188,26 @@ def _load_verified_corpus(
     base_ctrl_hash: str,
 ) -> Corpus:
     """Load corpus and refuse baseline mismatch even when .json sidecar is absent."""
-    from otagate.corpus.corpus import Corpus
+    from otagate.corpus.corpus import Corpus, verify_corpus_baseline_match
 
     try:
         loaded = Corpus.load(corpus_path, verify_baseline_hash=base_ctrl_hash)
+        verify_corpus_baseline_match(
+            loaded,
+            corpus_path=corpus_path,
+            repo_root=repo_root,
+            base_ref_label=base_ref_label,
+            base_ctrl_hash=base_ctrl_hash,
+        )
     except ValueError as exc:
-        typer.secho(f"Configuration error: {exc}", fg=typer.colors.RED, err=True)
+        msg = str(exc)
+        prefix = "" if msg.startswith("Configuration error:") else "Configuration error: "
+        typer.secho(f"{prefix}{msg}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=3) from exc
     except (OSError, KeyError) as exc:
         typer.secho(f"Error loading corpus {corpus_path}: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
 
-    if loaded.baseline_hash is None:
-        golden_corpus = (repo_root / "golden" / "corpus.npz").resolve()
-        if corpus_path == golden_corpus:
-            res_base_tag = subprocess.run(
-                ["git", "rev-parse", "--verify", "baseline^{commit}"],
-                cwd=str(repo_root),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if res_base_tag.returncode == 0:
-                ref_ctrl_src = _get_git_file(
-                    repo_root, res_base_tag.stdout.strip(), "firmware/aeb/controller.py"
-                )
-                ref_ctrl_hash = hashlib.sha256(ref_ctrl_src.encode("utf-8")).hexdigest()
-                if base_ctrl_hash != ref_ctrl_hash:
-                    typer.secho(
-                        f"Configuration error: Corpus {corpus_path.name} matches baseline "
-                        f"({ref_ctrl_hash[:12]}), but --base {base_ref_label} resolves to "
-                        f"controller hash {base_ctrl_hash[:12]}. Build a matching corpus with "
-                        "`otagate corpus build`.",
-                        fg=typer.colors.RED,
-                        err=True,
-                    )
-                    raise typer.Exit(code=3)
     return loaded
 
 
@@ -1069,9 +1056,9 @@ def doctor(
         has_warn = True
         typer.secho(f"[WARN] {name:<24} {detail}", fg=typer.colors.YELLOW)
 
-    # 1. Python version
+    # 1. Python version (matches pyproject.toml requires-python = ">=3.12,<3.15")
     py_ver = sys.version_info
-    py_ok = py_ver >= (3, 11)
+    py_ok = (3, 12) <= (py_ver.major, py_ver.minor) < (3, 15)
     _report(py_ok, "Python runtime", f"{py_ver.major}.{py_ver.minor}.{py_ver.micro}")
 
     # 2. Required dependencies (use distribution metadata to avoid heavy C-extension imports)

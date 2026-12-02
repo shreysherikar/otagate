@@ -31,8 +31,8 @@ def golden_risk_table():
         return json.load(f)
 
 
-def test_reproduce_table_4_5_distances_and_scores(impact_graph, tier_config):
-    """Verify that BFS distances, scores, and tiers match Table 4.5 in PLAN.md exactly."""
+def test_reference_distances_and_scores(impact_graph, tier_config):
+    """Verify that BFS distances, scores, and tiers match the golden reference table."""
     expected_table = {
         "ttc_trigger": {"R1": 1, "R2": 1, "score": 9.0, "tier": 2},
         "speed_gate": {"R1": 1, "R2": 2, "score": 7.0, "tier": 2},
@@ -105,3 +105,67 @@ def test_multiple_blocks_minimum_distance(impact_graph, tier_config):
     res_bs = risk({"brake_actuation", "sensor_filter"}, impact_graph, tier_config)
     assert abs(res_bs.score - 7.0) < 1e-9
     assert res_bs.tier == 2
+
+
+def test_tier_config_uses_yaml_thresholds_and_validates(impact_graph, tmp_path: Path) -> None:
+    """Tier assignment respects tiers.yaml bounds dynamically and rejects malformed configs."""
+    shifted_yaml = tmp_path / "tiers_shifted.yaml"
+    shifted_yaml.write_text(
+        (
+            "tiers:\n"
+            "  0:\n"
+            "    budget: 25\n"
+            "    min_score: 0.0\n"
+            "    max_score: 5.0\n"
+            "  1:\n"
+            "    budget: 120\n"
+            "    min_score: 5.0\n"
+            "    max_score: 10.0\n"
+            "  2:\n"
+            "    budget: 600\n"
+            "    min_score: 10.0\n"
+            "    max_score: null\n"
+            "unmapped_tier: 2\n"
+        ),
+        encoding="utf-8",
+    )
+    shifted = TierConfig.from_yaml(shifted_yaml)
+
+    # ttc_trigger has score 9.0 -> with shifted threshold [5.0, 10.0) it resolves to Tier 1
+    res_ttc = risk({"ttc_trigger"}, impact_graph, shifted)
+    assert res_ttc.score == 9.0
+    assert res_ttc.tier == 1
+    assert res_ttc.budget == 120
+
+    # sensor_filter has score 4.5 -> falls into [0.0, 5.0) Tier 0
+    res_sf = risk({"sensor_filter"}, impact_graph, shifted)
+    assert res_sf.score == 4.5
+    assert res_sf.tier == 0
+    assert res_sf.budget == 25
+
+    gap_yaml = tmp_path / "tiers_gap.yaml"
+    gap_yaml.write_text(
+        (
+            "tiers:\n"
+            "  0:\n"
+            "    budget: 20\n"
+            "    min_score: 0.0\n"
+            "    max_score: 3.0\n"
+            "  1:\n"
+            "    budget: 100\n"
+            "    min_score: 4.0\n"
+            "    max_score: null\n"
+            "unmapped_tier: 1\n"
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Gap in score thresholds"):
+        TierConfig.from_yaml(gap_yaml)
+
+    bad_unmapped = tmp_path / "tiers_bad_unmapped.yaml"
+    bad_unmapped.write_text(
+        "tiers:\n  0:\n    budget: 20\n    min_score: 0.0\n    max_score: null\nunmapped_tier: 2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unmapped_tier"):
+        TierConfig.from_yaml(bad_unmapped)
