@@ -249,7 +249,7 @@ class Gate:
             crit = graph.requirements[req_id].criticality
             reachable_reqs.append(ReachableRequirement(id=req_id, distance=dist, criticality=crit))
 
-        active_nodes = set(map_res.blocks) | set(reachable_map.keys())
+        active_nodes = sorted(set(map_res.blocks) | set(reachable_map.keys()))
         sub_edges = [
             {"source": u, "target": v}
             for u in active_nodes
