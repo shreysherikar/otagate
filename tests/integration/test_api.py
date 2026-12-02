@@ -95,6 +95,11 @@ def test_api_ref_validation_rejects_traversal_and_unknown_refs(client: TestClien
         {"base": "baseline", "head": "../../etc/passwd"},
         {"base": "../../etc/passwd", "head": "release/r00-refactor"},
         {"base": "baseline", "head": "-h"},
+        {"base": "baseline", "head": "--end-of-options"},
+        {"base": "baseline", "head": "baseline..HEAD"},
+        {"base": "baseline", "head": "baseline\n"},
+        {"base": "baseline", "head": "baseline\x00"},
+        {"base": "baseline", "head": "foo\x7fbar"},
         {"base": "baseline", "head": "nonexistent/branch"},
         {"base": "baseline", "head": "release/r11-*"},
         {"base": "baseline", "head": "HEAD;rm -rf /"},
@@ -249,6 +254,7 @@ def test_api_experiments_summary_and_status_limitations(tmp_path: Path) -> None:
     for s_id, fset in (("hand_common", hand_common), ("auto_common", auto_common)):
         for m in ("random", "ours", "ours_wrongdiff", "search"):
             matching = [r for r in raw_res if r["method"] == m and r["mut"] in fset]
+            assert len(matching) > 0, f"No matching trials for set={s_id}, method={m}"
             expected_rate = round(
                 sum(1 for r in matching if r["first"] is not None and r["first"] <= 100)
                 / len(matching),
@@ -453,3 +459,127 @@ def test_api_status_and_limitations_endpoints(client: TestClient) -> None:
     assert "proof of safety" not in lim.text.lower()
     assert "http://" not in lim.text and "https://" not in lim.text
     assert "REQ-AEB-01" in lim.text
+
+
+def test_api_and_evidence_truncate_300kb_diff_but_preserve_full_patch(tmp_path: Path) -> None:
+    """Large diffs (>200 KB) set truncated=True in SSE DiffEvent while diff.patch keeps full content."""
+    import shutil
+    import subprocess
+
+    repo_dir = tmp_path / "large_diff_repo"
+    repo_dir.mkdir()
+    shutil.copytree(REPO_ROOT / "config", repo_dir / "config")
+    base_ctrl = subprocess.check_output(
+        ["git", "show", "baseline:firmware/aeb/controller.py"],
+        cwd=str(REPO_ROOT),
+        text=True,
+    )
+    (repo_dir / "firmware" / "aeb").mkdir(parents=True)
+    (repo_dir / "firmware" / "aeb" / "controller.py").write_text(base_ctrl, encoding="utf-8")
+    (repo_dir / "firmware" / "hmi").mkdir(parents=True)
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text("MSG = 'ok'\n", encoding="utf-8")
+
+    git_env = {
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
+    subprocess.check_call(["git", "init", "-b", "main"], cwd=str(repo_dir))
+    subprocess.check_call(["git", "add", "config", "firmware"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "baseline",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.check_call(["git", "tag", "baseline"], cwd=str(repo_dir))
+
+    subprocess.check_call(["git", "checkout", "-B", "release/r99-large-hmi"], cwd=str(repo_dir))
+    large_payload = "\n".join(f'LINE_{i:05d} = "{"X" * 80}"' for i in range(3600)) + "\n"
+    assert len(large_payload.encode("utf-8")) > 300 * 1024
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(large_payload, encoding="utf-8")
+    subprocess.check_call(["git", "add", "firmware/hmi/strings.py"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "chore(hmi): 300KB synthetic patch",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    default_cfg = GateConfig.load_default(REPO_ROOT)
+    cfg = GateConfig(
+        blocks_yaml=default_cfg.blocks_yaml,
+        impact_graph_yaml=default_cfg.impact_graph_yaml,
+        tiers_yaml=default_cfg.tiers_yaml,
+        oracle_yaml=default_cfg.oracle_yaml,
+        cache_dir=default_cfg.cache_dir,
+        evidence_dir=tmp_path / "evidence_big",
+    )
+    big_client = TestClient(create_app(repo_root=repo_dir, corpus_path=CORPUS_PATH, cfg=cfg))
+    start = big_client.post(
+        "/api/gate/runs",
+        json={"base": "baseline", "head": "release/r99-large-hmi", "seed": 1},
+    )
+    assert start.status_code == 200, start.text
+    run_id = start.json()["gate_run_id"]
+
+    sse = big_client.get(f"/api/gate/runs/{run_id}/events")
+    assert sse.status_code == 200
+    frames = _parse_sse_stream(sse.text)
+    diff_evt = next(payload for _, payload in frames if payload.get("type") == "diff")
+    assert diff_evt["truncated"] is True
+    assert len(diff_evt["patch"].encode("utf-8")) <= 200 * 1024
+
+    dl = big_client.get(f"/api/evidence/{run_id}/download")
+    assert dl.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(dl.content)) as zf:
+        full_patch = zf.read("diff.patch").decode("utf-8")
+    assert len(full_patch.encode("utf-8")) > 300 * 1024
+    assert "LINE_03599" in full_patch
+
+
+def test_api_concurrent_gate_runs_finish_independently(client: TestClient) -> None:
+    """Two concurrent gate runs on different refs complete cleanly with accurate verdicts."""
+    import concurrent.futures
+
+    def _run_one(head_ref: str) -> tuple[str, list[dict]]:
+        resp = client.post(
+            "/api/gate/runs?fresh=true",
+            json={"base": "baseline", "head": head_ref, "seed": 1, "pace_ms": 0},
+        )
+        assert resp.status_code == 200, resp.text
+        rid = resp.json()["gate_run_id"]
+        sse_resp = client.get(f"/api/gate/runs/{rid}/events")
+        assert sse_resp.status_code == 200
+        return rid, [p for _, p in _parse_sse_stream(sse_resp.text)]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_go = pool.submit(_run_one, "release/r00-refactor")
+        f_nogo = pool.submit(_run_one, "release/r11-lowgrip-trigger-floor")
+        rid_go, evts_go = f_go.result(timeout=60)
+        rid_nogo, evts_nogo = f_nogo.result(timeout=60)
+
+    assert rid_go != rid_nogo
+    assert evts_go[-1]["verdict"] == "GO" and evts_go[-1]["runs"] == 20
+    assert evts_nogo[-1]["verdict"] == "NO-GO" and evts_nogo[-1]["first_failure_run"] == 39

@@ -106,7 +106,7 @@ def test_cli_gate_r00_go_exit_0(tmp_path: Path) -> None:
 
 
 def test_cli_gate_error_exit_codes(tmp_path: Path) -> None:
-    """Invalid refs/missing corpus exit 2; invalid format/mismatched corpus exit 3."""
+    """Invalid refs/shallow clone exit 2; missing/mismatched corpus or invalid format exit 3."""
     bad_ref = runner.invoke(
         app,
         [
@@ -151,7 +151,8 @@ def test_cli_gate_error_exit_codes(tmp_path: Path) -> None:
             str(REPO_ROOT),
         ],
     )
-    assert missing_corpus.exit_code == 2
+    assert missing_corpus.exit_code == 3
+    assert "otagate corpus build" in missing_corpus.output
 
     # Mismatched baseline hash in corpus metadata exits 3
     corpus = Corpus.load(REPO_ROOT / "golden" / "corpus.npz")
@@ -1194,3 +1195,182 @@ def test_cli_gate_refuses_dirty_working_tree_without_allow_dirty(tmp_path: Path)
     assert gate_help.exit_code == 0 and "--allow-dirty" in gate_help.output
     assert "committed local refs only" in gate_help.output.lower()
     assert serve_help.exit_code == 0 and "committed local refs only" in serve_help.output.lower()
+
+
+def _init_minimal_repo(repo_dir: Path) -> tuple[str, str]:
+    """Create a minimal committed repository with baseline and release/r00-refactor refs."""
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(REPO_ROOT / "config", repo_dir / "config")
+    baseline_ctrl = _git_output(REPO_ROOT, "show", "baseline:firmware/aeb/controller.py")
+    (repo_dir / "firmware" / "aeb").mkdir(parents=True)
+    (repo_dir / "firmware" / "aeb" / "controller.py").write_text(baseline_ctrl, encoding="utf-8")
+    (repo_dir / "firmware" / "hmi").mkdir(parents=True)
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB active"\n', encoding="utf-8"
+    )
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate Test",
+        "GIT_AUTHOR_EMAIL": "otagate-test@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate Test",
+        "GIT_COMMITTER_EMAIL": "otagate-test@example.invalid",
+    }
+    subprocess.check_call(["git", "init", "-b", "main"], cwd=str(repo_dir))
+    subprocess.check_call(["git", "add", "config", "firmware"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "baseline",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base_sha = _git_output(repo_dir, "rev-parse", "HEAD")
+    subprocess.check_call(["git", "tag", "baseline", base_sha], cwd=str(repo_dir))
+    subprocess.check_call(["git", "checkout", "-B", "release/r00-refactor"], cwd=str(repo_dir))
+    (repo_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB ready"\n', encoding="utf-8"
+    )
+    subprocess.check_call(["git", "add", "firmware/hmi/strings.py"], cwd=str(repo_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate Test",
+            "-c",
+            "user.email=otagate-test@example.invalid",
+            "commit",
+            "-m",
+            "chore(hmi): update strings",
+        ],
+        cwd=str(repo_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    r00_sha = _git_output(repo_dir, "rev-parse", "HEAD")
+    return base_sha, r00_sha
+
+
+def test_cli_shallow_clone_rejected_by_gate_and_doctor(tmp_path: Path) -> None:
+    """Shallow clones are rejected by gate (exit 2) and flagged FAIL by doctor."""
+    shallow = tmp_path / "shallow"
+    base_sha, _ = _init_minimal_repo(shallow)
+    (shallow / ".git" / "shallow").write_text(f"{base_sha}\n", encoding="utf-8")
+    assert _git_output(shallow, "rev-parse", "--is-shallow-repository") == "true"
+
+    res_gate = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r00-refactor",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--repo",
+            str(shallow),
+        ],
+    )
+    assert res_gate.exit_code == 2
+    assert "git fetch --unshallow" in res_gate.output
+
+    res_doc = runner.invoke(
+        app,
+        [
+            "doctor",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--repo",
+            str(shallow),
+        ],
+    )
+    assert res_doc.exit_code == 2
+    assert "[FAIL]" in res_doc.output
+    assert "git fetch --unshallow" in res_doc.output
+
+
+def test_cli_doctor_fix_clears_only_engine_cache_and_prints_path(tmp_path: Path) -> None:
+    """doctor --fix deletes only .otagate_cache/engines, prints the path, and leaves siblings untouched."""
+    repo_dir = tmp_path / "fix_repo"
+    _init_minimal_repo(repo_dir)
+    engines_dir = repo_dir / ".otagate_cache" / "engines"
+    engines_dir.mkdir(parents=True)
+    stale_entry = engines_dir / "corrupted.nbc"
+    stale_entry.write_text("bad-cache-bytes", encoding="utf-8")
+
+    sibling_keep = repo_dir / ".otagate_cache" / "sibling_keep.txt"
+    sibling_keep.write_text("do-not-delete", encoding="utf-8")
+    ev_keep = repo_dir / "evidence" / "keep.txt"
+    ev_keep.parent.mkdir(parents=True)
+    ev_keep.write_text("keep-evidence", encoding="utf-8")
+
+    res_fix = runner.invoke(
+        app,
+        [
+            "doctor",
+            "--fix",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--repo",
+            str(repo_dir),
+        ],
+    )
+    assert res_fix.exit_code == 0, res_fix.output
+    assert str(engines_dir) in res_fix.output
+    assert not stale_entry.exists()
+    assert sibling_keep.read_text(encoding="utf-8") == "do-not-delete"
+    assert ev_keep.read_text(encoding="utf-8") == "keep-evidence"
+
+
+def test_cli_doctor_warns_on_stale_release_refs(tmp_path: Path) -> None:
+    """doctor emits WARN listing exact release/* names when local and origin diverge."""
+    repo_dir = tmp_path / "stale_repo"
+    base_sha, r00_sha = _init_minimal_repo(repo_dir)
+    subprocess.check_call(
+        ["git", "update-ref", "refs/remotes/origin/release/r00-refactor", r00_sha],
+        cwd=str(repo_dir),
+    )
+    subprocess.check_call(
+        ["git", "update-ref", "refs/heads/release/r00-refactor", base_sha],
+        cwd=str(repo_dir),
+    )
+    res_doc = runner.invoke(
+        app,
+        [
+            "doctor",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--repo",
+            str(repo_dir),
+        ],
+    )
+    assert res_doc.exit_code == 0, res_doc.output
+    assert "[WARN]" in res_doc.output
+    assert "release/r00-refactor" in res_doc.output
+
+
+def test_cli_rejects_dangerous_git_refs_exit_2() -> None:
+    """CLI gate and diff reject leading '-', '..', and control chars with exit code 2."""
+    dangerous = ["-h", "--upload-pack=evil", "baseline..HEAD", "baseline\n", "bad\x00ref", "a\x7fb"]
+    for bad in dangerous:
+        res_gate = runner.invoke(
+            app,
+            ["gate", "--base", "baseline", "--head", bad, "--repo", str(REPO_ROOT)],
+        )
+        assert res_gate.exit_code == 2, f"gate accepted dangerous ref {bad!r}: {res_gate.output}"
+
+        res_diff = runner.invoke(
+            app,
+            ["diff", "--base", "baseline", "--head", bad, "--repo", str(REPO_ROOT)],
+        )
+        assert res_diff.exit_code == 2, f"diff accepted dangerous ref {bad!r}: {res_diff.output}"

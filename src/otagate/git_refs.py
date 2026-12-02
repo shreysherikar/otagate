@@ -24,7 +24,7 @@ def _validate_ref_syntax(ref: str) -> None:
         or ".." in ref
         or "\\" in ref
         or ref.startswith(("-", "/"))
-        or any(ch.isspace() or ord(ch) < 32 for ch in ref)
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in ref)
     ):
         raise RefResolutionError(f"Invalid repository ref: {ref!r}")
 
@@ -32,7 +32,7 @@ def _validate_ref_syntax(ref: str) -> None:
 def _verify_commit(repo_root: Path, rev: str) -> str | None:
     """Resolve a git revision to its 40-character commit SHA if it resolves cleanly."""
     res = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{rev}^{{commit}}"],
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -41,6 +41,54 @@ def _verify_commit(repo_root: Path, rev: str) -> str | None:
     if res.returncode == 0:
         return res.stdout.strip()
     return None
+
+
+def is_shallow_repository(repo_root: Path) -> bool:
+    """Return True when git reports the repository checkout is shallow."""
+    res = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode == 0 and res.stdout.strip().lower() == "true"
+
+
+def find_stale_release_refs(repo_root: Path) -> list[tuple[str, str, str]]:
+    """Return sorted ``(ref_name, local_sha, origin_sha)`` where local and origin diverge."""
+    res = subprocess.run(
+        [
+            "git",
+            "for-each-ref",
+            "--format=%(refname)%09%(refname:short)%09%(objectname)",
+            "refs/heads/release",
+            "refs/remotes/origin/release",
+        ],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    locals_by_name: dict[str, str] = {}
+    origins_by_name: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 2)
+        if len(parts) < 3:
+            continue
+        full_name, short_name, sha = parts[0], parts[1], parts[2]
+        if full_name.startswith("refs/heads/"):
+            locals_by_name[short_name] = sha
+        elif full_name.startswith("refs/remotes/origin/"):
+            origins_by_name[short_name.removeprefix("origin/")] = sha
+
+    stale: list[tuple[str, str, str]] = []
+    for name in sorted(set(locals_by_name) & set(origins_by_name)):
+        if locals_by_name[name] != origins_by_name[name]:
+            stale.append((name, locals_by_name[name], origins_by_name[name]))
+    return stale
 
 
 def list_repo_refs(repo_root: Path) -> dict[str, tuple[str, str]]:
@@ -133,8 +181,8 @@ def resolve_git_ref(
     strict_repo_refs: bool = False,
 ) -> tuple[str, str]:
     """Resolve a git ref (local first, falling back to origin/<name>) to (ref_label, commit_sha)."""
+    _validate_ref_syntax(ref)
     if strict_repo_refs:
-        _validate_ref_syntax(ref)
         refs = list_repo_refs(repo_root)
         if ref in refs:
             return ref, refs[ref][0]
@@ -146,7 +194,7 @@ def resolve_git_ref(
 
         if _COMMIT_SHA_RE.match(ref):
             res_type = subprocess.run(
-                ["git", "cat-file", "-t", ref],
+                ["git", "cat-file", "-t", "--end-of-options", ref],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,

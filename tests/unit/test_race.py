@@ -122,6 +122,7 @@ def test_race_batch_40_seeds_matches_golden_r11(race_env: tuple[Corpus, Experime
     golden_r11 = {
         (row["method"], row["seed"]): row["first"] for row in golden_results if row["mut"] == 11
     }
+    assert len(batch["results"]) == 40
     for item in batch["results"]:
         seed = item["seed"]
         assert 3000 <= seed <= 3039

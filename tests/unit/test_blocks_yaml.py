@@ -53,7 +53,8 @@ def test_all_controller_definitions_mapped_to_blocks():
         elif isinstance(node, ast.FunctionDef):
             ast_functions.add(node.name)
 
-    # Assert exact 1:1 match
+    # Assert exact 1:1 match (non-empty)
+    assert len(ast_constants) > 0 and len(ast_functions) > 0
     missing_constants = ast_constants - yaml_constants
     extra_constants = yaml_constants - ast_constants
     assert not missing_constants, (

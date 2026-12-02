@@ -74,7 +74,7 @@ def unified_patch(
 ) -> str:
     """Produce the unified diff text between two git refs or two directories."""
     if base_dir is not None and head_dir is not None:
-        cmd = ["git", "diff", "--no-index", str(base_dir), str(head_dir)]
+        cmd = ["git", "diff", "--no-index", "--", str(base_dir), str(head_dir)]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         # git diff --no-index returns 1 if changes found, 0 if clean
         return res.stdout
@@ -83,9 +83,9 @@ def unified_patch(
         raise ValueError("Must provide either base and head refs, or base_dir and head_dir")
 
     cmd = (
-        ["git", "diff", f"{base}...{head}"]
+        ["git", "diff", "--end-of-options", f"{base}...{head}"]
         if "..." in f"{base}{head}"
-        else ["git", "diff", base, head]
+        else ["git", "diff", "--end-of-options", base, head]
     )
     res = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True, check=True)
     return res.stdout
@@ -103,21 +103,21 @@ def changed_files(
 
     # 1. Obtain numstat
     if base_dir is not None and head_dir is not None:
-        cmd_numstat = ["git", "diff", "--no-index", "--numstat", str(base_dir), str(head_dir)]
+        cmd_numstat = ["git", "diff", "--no-index", "--numstat", "--", str(base_dir), str(head_dir)]
         res_numstat = subprocess.run(cmd_numstat, capture_output=True, text=True, check=False)
         numstat_out = res_numstat.stdout
-        cmd_u0 = ["git", "diff", "--no-index", "-U0", str(base_dir), str(head_dir)]
+        cmd_u0 = ["git", "diff", "--no-index", "-U0", "--", str(base_dir), str(head_dir)]
         res_u0 = subprocess.run(cmd_u0, capture_output=True, text=True, check=False)
         u0_out = res_u0.stdout
     else:
         if base is None or head is None:
             raise ValueError("Must provide either base and head refs, or base_dir and head_dir")
-        cmd_numstat = ["git", "diff", "--numstat", base, head]
+        cmd_numstat = ["git", "diff", "--numstat", "--end-of-options", base, head]
         res_numstat = subprocess.run(
             cmd_numstat, cwd=str(repo_path), capture_output=True, text=True, check=True
         )
         numstat_out = res_numstat.stdout
-        cmd_u0 = ["git", "diff", "-U0", base, head]
+        cmd_u0 = ["git", "diff", "-U0", "--end-of-options", base, head]
         res_u0 = subprocess.run(
             cmd_u0, cwd=str(repo_path), capture_output=True, text=True, check=True
         )

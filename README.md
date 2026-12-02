@@ -89,8 +89,8 @@ Both `otagate gate` and the web/REST API (`otagate serve`) evaluate **committed 
 |---|---|
 | `0` | `GO` (no regression found within budget), or `otagate replay` reproduced, or check command succeeded |
 | `1` | `NO-GO` (regression counterexample found), or `otagate replay` mismatch |
-| `2` | Operational / git / I/O error (dirty working tree without `--allow-dirty`, missing or unknown git ref, missing corpus file, missing evidence pack) |
-| `3` | Configuration error (invalid YAML config, unsupported `--format`, or `--base` controller differs from corpus baseline) |
+| `2` | Operational / git / I/O error (dirty working tree without `--allow-dirty`, shallow clone, missing or unknown git ref, missing evidence pack) |
+| `3` | Configuration error (invalid YAML config, missing corpus file, unsupported `--format`, or `--base` controller differs from corpus baseline) |
 
 ## Honest Boundaries & Results Summary
 

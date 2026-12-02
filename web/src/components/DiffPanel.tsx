@@ -81,6 +81,19 @@ export function DiffPanel({ diff, unmappedWarning = false }: DiffPanelProps) {
         </div>
       )}
 
+      {diff.truncated && (
+        <div
+          className="alert alert-amber"
+          role="status"
+          data-testid="diff-truncated-banner"
+          style={{ marginBottom: 12 }}
+        >
+          <span>
+            Patch truncated at 200 KB in UI display (full diff is preserved in the evidence pack).
+          </span>
+        </div>
+      )}
+
       {!collapsed && (
         <div className="diff-box mono" tabIndex={0} role="region" aria-label="Unified patch text">
           {diff.patch.trim().length === 0 ? (
@@ -101,11 +114,6 @@ export function DiffPanel({ diff, unmappedWarning = false }: DiffPanelProps) {
                 </span>
               );
             })
-          )}
-          {diff.truncated && (
-            <div style={{ marginTop: 8, color: "#fde68a" }}>
-              Patch output truncated at 200 KB in event stream (full diff saved in evidence pack).
-            </div>
           )}
         </div>
       )}

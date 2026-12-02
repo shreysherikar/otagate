@@ -25,7 +25,13 @@ from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
 from otagate.gate.evidence import reproducible_gate_refs
 from otagate.gate.replay import replay
-from otagate.git_refs import RefResolutionError, list_release_refs, resolve_git_ref
+from otagate.git_refs import (
+    RefResolutionError,
+    find_stale_release_refs,
+    is_shallow_repository,
+    list_release_refs,
+    resolve_git_ref,
+)
 from otagate.risk.graph import ImpactGraph
 from otagate.risk.score import TierConfig, risk
 from otagate.service.schemas import (
@@ -90,6 +96,18 @@ def _check_git_ref(repo_root: Path, ref: str) -> str:
     return sha
 
 
+def _ensure_not_shallow_repository(repo_root: Path) -> None:
+    """Exit with code 2 when the repository is a shallow clone."""
+    if is_shallow_repository(repo_root):
+        typer.secho(
+            "Error: repository is a shallow clone; full commit history is required for "
+            "diff and replay verification. Run: git fetch --unshallow",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+
 def _ensure_clean_working_tree(repo_root: Path) -> None:
     """Exit with code 2 when the repository working tree has uncommitted changes."""
     res = subprocess.run(
@@ -120,7 +138,7 @@ def _ensure_clean_working_tree(repo_root: Path) -> None:
 def _get_git_file(repo_root: Path, rev: str, rel_path: str) -> str:
     """Read file content at git revision via git show."""
     res = subprocess.run(
-        ["git", "show", f"{rev}:{rel_path}"],
+        ["git", "show", "--end-of-options", f"{rev}:{rel_path}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -379,14 +397,20 @@ def gate(
         raise typer.Exit(code=3)
 
     repo_root = _resolve_repo_root(repo)
+    _ensure_not_shallow_repository(repo_root)
     if not allow_dirty:
         _ensure_clean_working_tree(repo_root)
     cfg = _load_configs(repo_root, evidence_dir=evidence_dir)
 
     corpus_path = corpus.resolve() if corpus is not None else (repo_root / "golden" / "corpus.npz")
     if not corpus_path.is_file():
-        typer.secho(f"Error: corpus file not found: {corpus_path}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=2)
+        typer.secho(
+            f"Configuration error: corpus file not found at {corpus_path}. "
+            f"Build one with: otagate corpus build --out {corpus_path}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=3)
 
     base_ref_resolved, base_sha = _resolve_cli_ref(repo_root, base)
     head_ref_resolved, _ = _resolve_cli_ref(repo_root, head)
@@ -722,8 +746,13 @@ def corpus_verify(
     cfg = _load_configs(repo_root)
     target = corpus_path.resolve() if corpus_path else (repo_root / "golden" / "corpus.npz")
     if not target.is_file():
-        typer.secho(f"Error: corpus file not found: {target}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=2)
+        typer.secho(
+            f"Configuration error: corpus file not found at {target}. "
+            f"Build one with: otagate corpus build --out {target}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=3)
 
     base_sha = _check_git_ref(repo_root, base)
     base_src = _get_git_file(repo_root, base_sha, "firmware/aeb/controller.py")
@@ -1022,12 +1051,22 @@ def doctor(
     )
 
     # 3. Git repository & baseline ref
+    if is_shallow_repository(repo_root):
+        _report(
+            False,
+            "Git history",
+            "shallow clone detected; run: git fetch --unshallow",
+        )
+    else:
+        _report(True, "Git history", "complete commit history (not shallow)")
+
     base_src = ""
     base_hash = ""
     release_refs = list_release_refs(repo_root)
     n_releases = len(release_refs)
+    stale_refs = find_stale_release_refs(repo_root)
     res_git = subprocess.run(
-        ["git", "rev-parse", "--verify", "refs/tags/baseline^{commit}"],
+        ["git", "rev-parse", "--verify", "--end-of-options", "refs/tags/baseline^{commit}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -1036,7 +1075,7 @@ def doctor(
     if res_git.returncode == 0:
         base_sha = res_git.stdout.strip()
         res_src = subprocess.run(
-            ["git", "show", f"{base_sha}:firmware/aeb/controller.py"],
+            ["git", "show", "--end-of-options", f"{base_sha}:firmware/aeb/controller.py"],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
@@ -1070,6 +1109,14 @@ def doctor(
                 'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"',
             )
 
+    if stale_refs:
+        stale_names = ", ".join(name for name, _, _ in stale_refs)
+        _report_warn(
+            "Stale release branches",
+            f"local differs from origin on {len(stale_refs)} branch(es): {stale_names}; run: "
+            'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"',
+        )
+
     # 4. Config YAML files
     cfg = GateConfig.load_default(repo_root)
     cfg_ok = True
@@ -1098,6 +1145,7 @@ def doctor(
     loaded_corpus: Corpus | None = None
     if not corpus_p.is_file():
         corp_detail = f"missing {corpus_p} (run: otagate corpus build --out {corpus_p})"
+        exit_err = 3
     else:
         try:
             loaded_corpus = Corpus.load(
@@ -1111,6 +1159,21 @@ def doctor(
     _report(corp_ok, "Scenario corpus", corp_detail)
 
     # 6. Numba compile & simulation check
+    if fix:
+        if cfg.cache_dir.is_dir():
+            removed_entries = sorted(p.name for p in cfg.cache_dir.iterdir())
+            shutil.rmtree(cfg.cache_dir)
+            typer.secho(
+                f"[FIX ] {'Numba cache':<24} removed {cfg.cache_dir} "
+                f"({len(removed_entries)} entries)",
+                fg=typer.colors.CYAN,
+            )
+        else:
+            typer.secho(
+                f"[FIX ] {'Numba cache':<24} no cache directory at {cfg.cache_dir}",
+                fg=typer.colors.CYAN,
+            )
+
     comp_ok = False
     comp_detail = ""
     if base_src:

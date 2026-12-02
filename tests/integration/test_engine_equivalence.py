@@ -115,6 +115,7 @@ def test_handmade_faults_equivalence(golden_sim_data, golden_judge_data):
     base_engine = build_engine(base_ctrl_src, CACHE_DIR)
     oracle_cfg = OracleConfig.load_default()
 
+    assert len(hand_branches) == 12
     for fault_id, branch_name in hand_branches:
         cand_ctrl_src = get_git_file_content(branch_name, "firmware/aeb/controller.py")
         cand_engine = build_engine(cand_ctrl_src, CACHE_DIR)
@@ -282,6 +283,7 @@ def test_side_by_side_legacy_aebsim_equivalence(golden_sim_data):
         (12, "release/r12-speed-gate-upper-bound-56"),
     ]
 
+    assert len(hand_branches) == 12
     for fault_id, branch_name in hand_branches:
         cand_ctrl_src = get_git_file_content(branch_name, "firmware/aeb/controller.py")
         cand_engine = build_engine(cand_ctrl_src, CACHE_DIR)

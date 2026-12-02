@@ -124,7 +124,7 @@ def _validate_and_resolve_ref(repo_root: Path, ref: str) -> str:
 def _get_git_content(repo_root: Path, rev: str, path: str) -> str:
     """Retrieve file text from git at a given revision."""
     res = subprocess.run(
-        ["git", "show", f"{rev}:{path}"],
+        ["git", "show", "--end-of-options", f"{rev}:{path}"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,

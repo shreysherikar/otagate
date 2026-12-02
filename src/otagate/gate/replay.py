@@ -34,7 +34,7 @@ class ReplayResult:
 
 def get_git_content_by_sha(repo_root: Path, sha: str, file_path: str) -> str:
     """Extract file content from git at a given commit or tree SHA."""
-    cmd = ["git", "show", f"{sha}:{file_path}"]
+    cmd = ["git", "show", "--end-of-options", f"{sha}:{file_path}"]
     res = subprocess.run(
         cmd,
         cwd=str(repo_root),

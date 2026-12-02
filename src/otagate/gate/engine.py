@@ -58,7 +58,7 @@ def _iso_now() -> str:
 
 def _get_git_content(repo_root: Path, rev: str, path: str) -> str:
     """Retrieve file content from git at a given revision."""
-    cmd = ["git", "show", f"{rev}:{path}"]
+    cmd = ["git", "show", "--end-of-options", f"{rev}:{path}"]
     res = subprocess.run(
         cmd,
         cwd=str(repo_root),
@@ -188,13 +188,13 @@ class Gate:
         yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="diff", status="started")
 
         cf = changed_files(self.repo, base=base_sha, head=head_sha)
-        patch_text = unified_patch(self.repo, base=base_sha, head=head_sha)
+        full_patch_text = unified_patch(self.repo, base=base_sha, head=head_sha)
+        stream_patch_text = full_patch_text
         truncated_patch = False
         max_patch_bytes = 200 * 1024
-        if len(patch_text.encode("utf-8")) > max_patch_bytes:
-            patch_text = patch_text.encode("utf-8")[:max_patch_bytes].decode(
-                "utf-8", errors="ignore"
-            )
+        full_patch_bytes = full_patch_text.encode("utf-8")
+        if len(full_patch_bytes) > max_patch_bytes:
+            stream_patch_text = full_patch_bytes[:max_patch_bytes].decode("utf-8", errors="ignore")
             truncated_patch = True
 
         old_srcs: dict[str, str] = {}
@@ -234,7 +234,7 @@ class Gate:
             ts=_iso_now(),
             gate_run_id=gate_run_id,
             files=diff_files,
-            patch=patch_text,
+            patch=stream_patch_text,
             truncated=truncated_patch,
         )
         yield StageEvent(ts=_iso_now(), gate_run_id=gate_run_id, name="diff", status="done")
@@ -517,7 +517,7 @@ class Gate:
             risk_score=risk_res.score,
             risk_terms=[t.model_dump() for t in risk_terms_models],
             diff_files=[df.model_dump() for df in diff_files],
-            unified_patch_text=patch_text,
+            unified_patch_text=full_patch_text,
             impact_data=impact_data,
             coverage_dict=coverage_tracker.to_schema(),
             run_events=run_events,

@@ -84,6 +84,7 @@ def test_handmade_fault_branches_mapping(mapper, impact_graph, tier_config):
         12: ("speed_gate", 7.0, 2),
     }
 
+    assert len(expected_mapping) == 12
     for fault_id, (exp_block, exp_score, exp_tier) in expected_mapping.items():
         branch_matches = (
             subprocess.check_output(
@@ -96,6 +97,7 @@ def test_handmade_fault_branches_mapping(mapper, impact_graph, tier_config):
         branch_name = branch_matches[-1]
 
         cf = changed_files(REPO_ROOT, base="baseline", head=branch_name)
+        assert len(cf) > 0, f"Expected non-empty diff for {branch_name}"
         old_srcs = {
             f.path: subprocess.check_output(
                 ["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True
@@ -145,6 +147,7 @@ def test_automatic_fault_branches_mapping(mapper, impact_graph, tier_config):
         exp_func = m_info["func"]
 
         cf = changed_files(REPO_ROOT, base="baseline", head=branch_name)
+        assert len(cf) > 0, f"Expected non-empty diff for {branch_name}"
         old_srcs = {
             f.path: subprocess.check_output(
                 ["git", "show", f"baseline:{f.path}"], cwd=REPO_ROOT, text=True
