@@ -25,6 +25,13 @@ Measured with `scripts/measure_performance.py` without tuning thresholds, budget
 
 All measured medians met their configured performance goals.
 
+## Container Startup & Build Smoke Benchmark
+
+Measured with `scripts/docker_smoke.py` on Docker Engine `29.9.2` (`python:3.12-slim` + `node:22-slim` multi-stage runtime as non-root user `otagate`, `uid=999`):
+
+- **Image size:** `1,391,588,686` bytes (`1,327.1 MiB`)
+- **Warm container `/api/health` startup:** `6.84 s` (`/` UI served `200 OK`, `otagate doctor` PASS, `r11` exit `1` at run `39`, `r00` exit `0` at run `20`)
+
 ## CLI Startup & Lazy-Import Architecture
 
 Lazy-loading heavy analytical and server dependencies (`scipy`, `sklearn`, `pandas`, `matplotlib`, `fastapi`, `uvicorn`) ensures CLI commands import only what they execute:

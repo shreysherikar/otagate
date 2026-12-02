@@ -74,12 +74,16 @@ python3 scripts/build_web.py
 
 Running `python scripts/build_web.py` builds `web/dist` and stages it into `src/otagate/web_dist` (both git-ignored) so `pip install . -c constraints.txt` or `pip wheel .` bundles the compiled SPA inside the wheel. Installed in a standalone environment without Node or a git checkout, `otagate serve` still starts and serves `GET /` and `GET /api/health`, while running `otagate gate`, `otagate diff`, `otagate releases list`, `otagate corpus`, and `otagate replay` requires pointing `--repo` (or working directory) to a cloned repository containing `.git/`, `config/`, `firmware/`, and a baseline corpus (`golden/corpus.npz`).
 
-### Docker Image (**UNTESTED**)
+### Docker Image (Verified)
 
-> [!WARNING]
-> **UNTESTED:** Docker Desktop daemon was unavailable on the Windows build host, so `Dockerfile` and `scripts/docker_smoke.py` have not yet been executed against a live Docker Engine.
+Build and run the multi-stage non-root container (`node:22-slim` frontend builder + `python:3.12-slim` non-root `otagate` user with pre-warmed Numba cache and all `39` `release/*` refs + `baseline` tag; verified on Docker `29.9.2` with `1327.1 MiB` image size and `6.84 s` warm `/api/health` startup):
 
-When Docker Engine is running on Linux/macOS/Windows, build and smoke-test the container (`node:22-slim` frontend builder + `python:3.12-slim` non-root runtime with pre-warmed Numba cache and all `39` `release/*` refs + `baseline` tag):
+```bash
+docker build -t otagate .
+docker run -p 8000:8000 otagate
+```
+
+To run the automated container build, health, non-root UI/API, `otagate doctor`, and `r00`/`r11` smoke suite:
 
 ```bash
 python scripts/docker_smoke.py

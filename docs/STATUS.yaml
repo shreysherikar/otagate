@@ -2,7 +2,7 @@ implemented:
   - Longitudinal kinematic AEB plant (dt = 0.02 s, 50 Hz over 600 steps) and 25 Hz radar sensor updates (DELAY_STEPS = 7, JERK = 40.0 m/s^3)
   - Git ref diff extraction and Python AST block mapping with fail-safe Tier 2 escalation for unmapped safety edits
   - Declarative YAML safety impact graph and criticality-weighted risk tier budgeting (Tier 0 = 20, Tier 1 = 100, Tier 2 = 500 runs)
-  - 6,000-scenario baseline corpus with shared baseline-controller hash guard (CLI exits 3, API returns HTTP 409 on mismatch), near-miss replay, false-activation probes, and reach-filtered sampling
+  - 6,000-scenario baseline corpus with baseline-controller hash guard (CLI exits 3 on mismatch, API returns HTTP 409), near-miss replay, false-activation probes, and reach-filtered sampling
   - Differential safety oracle evaluating REQ-AEB-01 (collision mitigation) and REQ-AEB-02 (no false activation)
   - Self-contained HTML evidence pack, heuristic counterexample shrinker, and offline SHA-based replay verification
   - Typer CLI, FastAPI REST/SSE service, and offline React single-page interface
