@@ -9,6 +9,9 @@ src/otagate/web_dist/
 .otagate_cache/
 evidence/
 .workspace/
+/analysis/
+PROJECT_KNOWLEDGE_BASE/
+*.zip
 playwright-report/
 test-results/
 .pytest_cache/

@@ -61,3 +61,6 @@ playwright/.cache/
 .coverage.*
 coverage.xml
 htmlcov/
+
+# Local analysis material
+/analysis/
