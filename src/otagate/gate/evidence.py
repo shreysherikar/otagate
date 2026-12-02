@@ -29,6 +29,49 @@ def compute_file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
+def reproducible_gate_refs(
+    base_ref: str,
+    head_ref: str,
+    base_sha: str,
+    head_sha: str,
+    pr_head_sha: str | None = None,
+) -> tuple[str, str, str, str]:
+    """Return reproducible ``(base_ref, base_sha, head_ref, head_sha)`` valid outside CI.
+
+    In pull-request CI checkouts ``--head`` can be literal ``HEAD`` or the ephemeral PR merge
+    commit, neither of which resolves cleanly on a fresh clone. When ``pr_head_sha`` is known,
+    prefer it for the candidate ref/SHA; otherwise replace symbolic ``HEAD`` or ``refs/pull/*``
+    refs with their resolved commit SHAs while preserving normal branch and tag names.
+    """
+    base_clean = base_ref.strip()
+    if (
+        base_clean.upper() == "HEAD"
+        or base_clean.upper().startswith(("HEAD~", "HEAD^"))
+        or base_clean.startswith("refs/pull/")
+    ):
+        repro_base = base_sha
+    else:
+        repro_base = base_clean or base_sha
+
+    head_clean = head_ref.strip()
+    pr_head_clean = pr_head_sha.strip() if pr_head_sha else ""
+    if pr_head_clean:
+        repro_head = pr_head_clean
+        repro_head_sha = pr_head_clean
+    elif (
+        head_clean.upper() == "HEAD"
+        or head_clean.upper().startswith(("HEAD~", "HEAD^"))
+        or head_clean.startswith("refs/pull/")
+    ):
+        repro_head = head_sha
+        repro_head_sha = head_sha
+    else:
+        repro_head = head_clean or head_sha
+        repro_head_sha = head_sha
+
+    return repro_base, base_sha, repro_head, repro_head_sha
+
+
 def generate_trace_plot_svg(
     trace_base: dict[str, Any],
     trace_cand: dict[str, Any],
@@ -227,11 +270,14 @@ def write_evidence_pack(
         json.dump(provenance_data, f, indent=2)
 
     # 7. REPRODUCE.md
+    repro_base, repro_base_sha, repro_head, repro_head_sha = reproducible_gate_refs(
+        base_ref, head_ref, base_sha, head_sha, pr_head_sha=pr_head_sha
+    )
     reproduce_lines = [
         f"# Reproduction Guide for Evidence Pack: {evidence_dir.name}",
         "",
-        f"**Base Revision:** `{base_ref}` (`{base_sha[:8]}`)",
-        f"**Head Revision:** `{head_ref}` (`{head_sha[:8]}`)",
+        f"**Base Revision:** `{repro_base}` (`{repro_base_sha[:8]}`)",
+        f"**Head Revision:** `{repro_head}` (`{repro_head_sha[:8]}`)",
         f"**RNG Seed:** `{seed}`",
         f"**Verdict:** `{verdict}`",
         "",
@@ -241,7 +287,7 @@ def write_evidence_pack(
             [
                 "## Reproduce Gate Run",
                 "```bash",
-                f"otagate gate --base {base_ref} --head {head_ref} --seed {seed}",
+                f"otagate gate --base {repro_base} --head {repro_head} --seed {seed}",
                 "```",
             ]
         )
@@ -274,10 +320,10 @@ def write_evidence_pack(
     # 8. report.html (Single self-contained HTML file)
     report_html = build_report_html(
         verdict=verdict,
-        base_ref=base_ref,
-        head_ref=head_ref,
-        base_sha=base_sha,
-        head_sha=head_sha,
+        base_ref=repro_base,
+        head_ref=repro_head,
+        base_sha=repro_base_sha,
+        head_sha=repro_head_sha,
         tier=tier,
         budget=budget,
         risk_score=risk_score,
@@ -290,6 +336,7 @@ def write_evidence_pack(
         svg_plots=svg_plots,
         evidence_dir_name=evidence_dir.name,
         seed=seed,
+        pr_head_sha=pr_head_sha,
     )
     with open(evidence_dir / "report.html", "w", encoding="utf-8") as f:
         f.write(report_html)
@@ -313,8 +360,12 @@ def build_report_html(
     svg_plots: list[tuple[int, str]],
     evidence_dir_name: str,
     seed: int = 1,
+    pr_head_sha: str | None = None,
 ) -> str:
     """Render self-contained HTML report with inline styles and inline SVG."""
+    repro_base, repro_base_sha, repro_head, repro_head_sha = reproducible_gate_refs(
+        base_ref, head_ref, base_sha, head_sha, pr_head_sha=pr_head_sha
+    )
     verdict_color = "#2e7d32" if verdict == "GO" else "#c62828"
     verdict_bg = "#e8f5e9" if verdict == "GO" else "#ffebee"
 
@@ -400,7 +451,7 @@ def build_report_html(
         else "<p class='clean-note'>No counterexamples detected. No violation of REQ-AEB-01 or REQ-AEB-02 found within this budget.</p>"
     )
     repro_command_block = (
-        f"otagate gate --base {base_ref} --head {head_ref} --seed {seed}"
+        f"otagate gate --base {repro_base} --head {repro_head} --seed {seed}"
         if verdict == "GO" or not counterexamples
         else "\n".join(
             f"otagate replay evidence/{evidence_dir_name} --counterexample {idx}"
@@ -413,7 +464,7 @@ def build_report_html(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OTA-Gate Evidence Report &mdash; {head_ref}</title>
+<title>OTA-Gate Evidence Report &mdash; {repro_head}</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; color: #1f2937; background: #f9fafb; margin: 0; padding: 24px; }}
   .container {{ max-width: 1040px; margin: 0 auto; background: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 32px; }}
@@ -453,8 +504,8 @@ def build_report_html(
   </div>
 
   <div class="meta-grid">
-    <div class="meta-item"><div class="meta-label">Base Ref</div><div class="meta-val">{base_ref} ({base_sha[:8]})</div></div>
-    <div class="meta-item"><div class="meta-label">Candidate Head Ref</div><div class="meta-val">{head_ref} ({head_sha[:8]})</div></div>
+    <div class="meta-item"><div class="meta-label">Base Ref</div><div class="meta-val">{repro_base} ({repro_base_sha[:8]})</div></div>
+    <div class="meta-item"><div class="meta-label">Candidate Head Ref</div><div class="meta-val">{repro_head} ({repro_head_sha[:8]})</div></div>
     <div class="meta-item"><div class="meta-label">Risk Score / Tier</div><div class="meta-val">{risk_score:.1f} (Tier {tier})</div></div>
     <div class="meta-item"><div class="meta-label">Scenario Budget</div><div class="meta-val">{budget} runs</div></div>
   </div>

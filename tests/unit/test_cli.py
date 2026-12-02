@@ -909,3 +909,172 @@ def test_cold_clone_remote_tracking_release_refs_and_doctor_warns(tmp_path: Path
         'git fetch origin "+refs/heads/release/*:refs/remotes/origin/release/*"' in doc_warn.output
     )
     assert "git fetch origin tag baseline" in doc_warn.output
+
+
+def test_cli_github_go_comment_and_report_reproducible_in_ci_and_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GO PR comments and evidence reports use clone-valid refs in CI merge checkouts and locally."""
+    # 1. Local mode preserves normal ref names cleanly
+    ev_local = tmp_path / "ev_local"
+    res_local = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            "baseline",
+            "--head",
+            "release/r00-refactor",
+            "--seed",
+            "3",
+            "--format",
+            "github",
+            "--evidence-dir",
+            str(ev_local),
+            "--repo",
+            str(REPO_ROOT),
+        ],
+    )
+    assert res_local.exit_code == 0, res_local.output
+    assert "comparing `baseline`" in res_local.output
+    assert "`release/r00-refactor`" in res_local.output
+    expected_local_cmd = "otagate gate --base baseline --head release/r00-refactor --seed 3"
+    assert expected_local_cmd in res_local.output
+    pack_local = next(p for p in ev_local.iterdir() if p.is_dir())
+    assert expected_local_cmd in (pack_local / "REPRODUCE.md").read_text(encoding="utf-8")
+    assert expected_local_cmd in (pack_local / "report.html").read_text(encoding="utf-8")
+
+    # 2. CI PR merge-commit mode (literal HEAD checked out at synthetic merge commit + PR head SHA)
+    clone_dir = tmp_path / "ci_pr_clone"
+    clone_dir.mkdir()
+    shutil.copytree(REPO_ROOT / "config", clone_dir / "config")
+    baseline_ctrl = _git_output(REPO_ROOT, "show", "baseline:firmware/aeb/controller.py")
+    (clone_dir / "firmware" / "aeb").mkdir(parents=True)
+    (clone_dir / "firmware" / "aeb" / "controller.py").write_text(baseline_ctrl, encoding="utf-8")
+    (clone_dir / "firmware" / "hmi").mkdir(parents=True)
+    (clone_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB active"\n', encoding="utf-8"
+    )
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "OTA-Gate CI",
+        "GIT_AUTHOR_EMAIL": "otagate-ci@example.invalid",
+        "GIT_COMMITTER_NAME": "OTA-Gate CI",
+        "GIT_COMMITTER_EMAIL": "otagate-ci@example.invalid",
+    }
+    subprocess.check_call(["git", "init", "-b", "main"], cwd=str(clone_dir))
+    subprocess.check_call(
+        ["git", "add", "config", "firmware"],
+        cwd=str(clone_dir),
+    )
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate CI",
+            "-c",
+            "user.email=otagate-ci@example.invalid",
+            "commit",
+            "-m",
+            "baseline main",
+        ],
+        cwd=str(clone_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base_sha = _git_output(clone_dir, "rev-parse", "HEAD")
+
+    subprocess.check_call(["git", "checkout", "-B", "release/r00-refactor"], cwd=str(clone_dir))
+    (clone_dir / "firmware" / "hmi" / "strings.py").write_text(
+        'STATUS_TEXT = "AEB ready"\n', encoding="utf-8"
+    )
+    subprocess.check_call(["git", "add", "firmware/hmi/strings.py"], cwd=str(clone_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate CI",
+            "-c",
+            "user.email=otagate-ci@example.invalid",
+            "commit",
+            "-m",
+            "chore(hmi): update strings",
+        ],
+        cwd=str(clone_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    r00_sha = _git_output(clone_dir, "rev-parse", "HEAD")
+
+    subprocess.check_call(["git", "checkout", "main"], cwd=str(clone_dir))
+    subprocess.check_call(
+        [
+            "git",
+            "-c",
+            "user.name=OTA-Gate CI",
+            "-c",
+            "user.email=otagate-ci@example.invalid",
+            "merge",
+            "--no-ff",
+            "-m",
+            "synthetic PR merge commit",
+            r00_sha,
+        ],
+        cwd=str(clone_dir),
+        env=git_env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    merge_sha = _git_output(clone_dir, "rev-parse", "HEAD")
+    merge_base_sha = _git_output(clone_dir, "merge-base", base_sha, merge_sha)
+    assert merge_sha != r00_sha
+
+    ev_ci = tmp_path / "ev_ci"
+    monkeypatch.setenv("OTAGATE_PR_BASE_SHA", base_sha)
+    monkeypatch.setenv("OTAGATE_PR_HEAD_SHA", r00_sha)
+    res_ci = runner.invoke(
+        app,
+        [
+            "gate",
+            "--base",
+            merge_base_sha,
+            "--head",
+            "HEAD",
+            "--format",
+            "github",
+            "--corpus",
+            str(REPO_ROOT / "golden" / "corpus.npz"),
+            "--evidence-dir",
+            str(ev_ci),
+            "--repo",
+            str(clone_dir),
+        ],
+    )
+    assert res_ci.exit_code == 0, res_ci.output
+    comparing_line = next(
+        line for line in res_ci.output.splitlines() if line.startswith("No regression found")
+    )
+    repro_line = next(line for line in res_ci.output.splitlines() if "Reproduce:" in line)
+    assert (
+        f"comparing `{merge_base_sha}` (`{merge_base_sha[:8]}`) to `{r00_sha}` (`{r00_sha[:8]}`)"
+        in comparing_line
+    )
+    expected_ci_cmd = f"otagate gate --base {merge_base_sha} --head {r00_sha} --seed 1"
+    assert f"Reproduce: `{expected_ci_cmd}`" in repro_line
+    assert "`HEAD`" not in res_ci.output
+    assert "--head HEAD" not in res_ci.output
+    assert merge_sha[:8] not in comparing_line
+    assert merge_sha[:8] not in repro_line.split("Reproduce:", 1)[1]
+
+    pack_ci = next(p for p in ev_ci.iterdir() if p.is_dir())
+    repro_md_ci = (pack_ci / "REPRODUCE.md").read_text(encoding="utf-8")
+    report_html_ci = (pack_ci / "report.html").read_text(encoding="utf-8")
+    assert f"**Head Revision:** `{r00_sha}` (`{r00_sha[:8]}`)" in repro_md_ci
+    assert expected_ci_cmd in repro_md_ci
+    assert expected_ci_cmd in report_html_ci
+    assert "--head HEAD" not in repro_md_ci
+    assert "--head HEAD" not in report_html_ci
+    assert f">{r00_sha} ({r00_sha[:8]})<" in report_html_ci

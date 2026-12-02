@@ -23,6 +23,7 @@ from otagate.experiments.sensitivity import run_sensitivity_study
 from otagate.experiments.stream import run_stream_simulation
 from otagate.gate.config import GateConfig
 from otagate.gate.engine import Gate
+from otagate.gate.evidence import reproducible_gate_refs
 from otagate.gate.replay import replay
 from otagate.git_refs import RefResolutionError, list_release_refs, resolve_git_ref
 from otagate.risk.graph import ImpactGraph
@@ -191,9 +192,28 @@ def _format_github_markdown(
     coverage_evt: CoverageEvent | None,
     first_failure_evt: RunEvent | None,
     verdict_evt: VerdictEvent,
+    pr_head_sha: str | None = None,
 ) -> str:
     """Format gate summary as GitHub-flavoured markdown suitable for a PR comment."""
     _ = diff_evt
+    effective_pr_head = pr_head_sha
+    if not effective_pr_head:
+        prov_path = Path(verdict_evt.evidence_dir) / "provenance.json"
+        if prov_path.is_file():
+            try:
+                prov_data = json.loads(prov_path.read_text(encoding="utf-8"))
+                raw_pr_head = prov_data.get("pr_head_sha")
+                if isinstance(raw_pr_head, str) and raw_pr_head.strip():
+                    effective_pr_head = raw_pr_head.strip()
+            except (OSError, json.JSONDecodeError):
+                pass
+    repro_base, repro_base_sha, repro_head, repro_head_sha = reproducible_gate_refs(
+        base,
+        head,
+        started_evt.base_sha,
+        started_evt.head_sha,
+        pr_head_sha=effective_pr_head,
+    )
     lines: list[str] = [f"### OTA-Gate: {verdict_evt.verdict}"]
 
     tier = risk_evt.tier if risk_evt else 0
@@ -245,8 +265,8 @@ def _format_github_markdown(
     else:
         lines.append(
             f"No regression found within {verdict_evt.runs} runs (budget {budget}) "
-            f"comparing `{base}` (`{started_evt.base_sha[:8]}`) to "
-            f"`{head}` (`{started_evt.head_sha[:8]}`)."
+            f"comparing `{repro_base}` (`{repro_base_sha[:8]}`) to "
+            f"`{repro_head}` (`{repro_head_sha[:8]}`)."
         )
         lines.append("")
 
@@ -261,7 +281,7 @@ def _format_github_markdown(
 
     pack_id = Path(verdict_evt.evidence_dir).name
     repro_cmd = (
-        f"otagate gate --base {base} --head {head} --seed {started_evt.seed}"
+        f"otagate gate --base {repro_base} --head {repro_head} --seed {started_evt.seed}"
         if verdict_evt.verdict == "GO"
         else f"otagate replay evidence/{pack_id}"
     )
@@ -431,6 +451,7 @@ def gate(
             coverage_evt=coverage_evt,
             first_failure_evt=first_failure_evt,
             verdict_evt=verdict_evt,
+            pr_head_sha=resolved_pr_head,
         )
         typer.echo(md, err=out_stream_err)
     else:
@@ -496,9 +517,16 @@ def gate(
             )
         typer.echo(f"Evidence        : {verdict_evt.evidence_dir}", err=out_stream_err)
         if verdict_evt.verdict == "GO":
+            repro_base, _, repro_head, _ = reproducible_gate_refs(
+                base_ref_resolved,
+                head_ref_resolved,
+                started_evt.base_sha,
+                started_evt.head_sha,
+                pr_head_sha=resolved_pr_head,
+            )
             typer.echo(
-                f"Reproduce       : otagate gate --base {base_ref_resolved} "
-                f"--head {head_ref_resolved} --seed {started_evt.seed}",
+                f"Reproduce       : otagate gate --base {repro_base} "
+                f"--head {repro_head} --seed {started_evt.seed}",
                 err=out_stream_err,
             )
         else:
