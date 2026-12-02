@@ -99,7 +99,7 @@ export function GatePage({
         </div>
 
         {releasesLoading ? (
-          <div className="skeleton" aria-label="Loading repository releases" />
+          <div className="skeleton" role="status" aria-label="Loading repository releases" />
         ) : (
           <form
             className="form-row"

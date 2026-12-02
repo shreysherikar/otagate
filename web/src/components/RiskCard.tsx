@@ -38,7 +38,7 @@ export function RiskCard({ risk }: RiskCardProps) {
 
       <div style={{ marginBottom: 12 }}>
         <div style={{ color: "var(--text-muted)", marginBottom: 4 }}>Score formula:</div>
-        <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>
+        <div className="mono" data-testid="risk-formula" style={{ fontSize: 18, fontWeight: 700 }}>
           {formulaText}
         </div>
       </div>

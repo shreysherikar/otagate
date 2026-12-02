@@ -30,20 +30,41 @@ function parseSummaryCsv(csvPath: string): Map<string, { rate: number; lo: numbe
 }
 
 test.describe("OTA-Gate Proof View", () => {
+  let blockedExternalUrls: string[] = [];
+
   test.beforeEach(async ({ page, baseURL }) => {
-    const originPrefix = baseURL ?? "http://127.0.0.1:8123";
+    blockedExternalUrls = [];
+    const allowedOrigin = new URL(baseURL ?? "http://127.0.0.1:8123").origin;
     await page.route("**/*", (route) => {
       const url = route.request().url();
-      if (
-        url.startsWith(originPrefix) ||
-        url.startsWith("data:") ||
-        url.startsWith("blob:")
-      ) {
+      let isLocal = false;
+      if (url.startsWith("data:") || url.startsWith("blob:")) {
+        isLocal = true;
+      } else {
+        try {
+          const parsed = new URL(url);
+          isLocal =
+            parsed.origin === allowedOrigin ||
+            parsed.hostname === "127.0.0.1" ||
+            parsed.hostname === "localhost";
+        } catch {
+          isLocal = false;
+        }
+      }
+      if (isLocal) {
         route.continue();
       } else {
+        blockedExternalUrls.push(url);
         route.abort("blockedbyclient");
       }
     });
+  });
+
+  test.afterEach(() => {
+    expect(
+      blockedExternalUrls,
+      `External network requests detected: ${blockedExternalUrls.join(", ")}`,
+    ).toEqual([]);
   });
 
   test("live lockstep race, 40-seed batch < 60s, and controls table matches results/summary.csv", async ({

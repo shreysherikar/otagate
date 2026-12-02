@@ -65,14 +65,17 @@ export function VerdictBanner({
         </h2>
         <p className="verdict-sub">
           Zero requirement violations observed within tested operating budget.{" "}
-          <button
-            type="button"
+          <a
+            href="/status"
             className="btn btn-sm"
-            onClick={onNavigateStatus}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigateStatus();
+            }}
             style={{ marginLeft: 4 }}
           >
             Read model limitations
-          </button>
+          </a>
         </p>
       </div>
       <div>

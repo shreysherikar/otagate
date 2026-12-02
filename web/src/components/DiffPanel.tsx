@@ -82,7 +82,7 @@ export function DiffPanel({ diff, unmappedWarning = false }: DiffPanelProps) {
       )}
 
       {!collapsed && (
-        <div className="diff-box mono" tabIndex={0} aria-label="Unified patch text">
+        <div className="diff-box mono" tabIndex={0} role="region" aria-label="Unified patch text">
           {diff.patch.trim().length === 0 ? (
             <span>No text changes detected between refs.</span>
           ) : (

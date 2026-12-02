@@ -4,21 +4,42 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test.describe("OTA-Gate Web UI", () => {
+  let blockedExternalUrls: string[] = [];
+
   test.beforeEach(async ({ page, baseURL }) => {
     // Enforce zero outbound network access during UI execution
-    const originPrefix = baseURL ?? "http://127.0.0.1:8123";
+    blockedExternalUrls = [];
+    const allowedOrigin = new URL(baseURL ?? "http://127.0.0.1:8123").origin;
     await page.route("**/*", (route) => {
       const url = route.request().url();
-      if (
-        url.startsWith(originPrefix) ||
-        url.startsWith("data:") ||
-        url.startsWith("blob:")
-      ) {
+      let isLocal = false;
+      if (url.startsWith("data:") || url.startsWith("blob:")) {
+        isLocal = true;
+      } else {
+        try {
+          const parsed = new URL(url);
+          isLocal =
+            parsed.origin === allowedOrigin ||
+            parsed.hostname === "127.0.0.1" ||
+            parsed.hostname === "localhost";
+        } catch {
+          isLocal = false;
+        }
+      }
+      if (isLocal) {
         route.continue();
       } else {
+        blockedExternalUrls.push(url);
         route.abort("blockedbyclient");
       }
     });
+  });
+
+  test.afterEach(() => {
+    expect(
+      blockedExternalUrls,
+      `External network requests detected: ${blockedExternalUrls.join(", ")}`,
+    ).toEqual([]);
   });
 
   test("(a) r00 refactor shows GO after 20 runs without claiming safety", async ({ page }) => {
@@ -51,6 +72,29 @@ test.describe("OTA-Gate Web UI", () => {
     );
     await expect(reproPre).not.toContainText("--counterexample");
     await expect(reproPre).not.toContainText("otagate replay");
+
+    // Check full GO page text: no standalone "safe", only allowed descriptive phrases
+    const bodyText = await page.locator("body").innerText();
+    const safeTokens = bodyText.match(/[a-z-]+safe[a-z-]*/gi) ?? [];
+    const allowedSafeWords = new Set(["safety", "safety-critical", "non-safety", "fail-safe"]);
+    for (const rawWord of safeTokens) {
+      const normalized = rawWord.replace(/^[+-]+|[+-]+$/g, "").toLowerCase();
+      expect(
+        allowedSafeWords.has(normalized),
+        `Disallowed 'safe' wording on GO page: ${rawWord}`,
+      ).toBe(true);
+    }
+
+    // Link in GO banner navigates to the Limitations & Assumptions panel
+    const limLink = banner.getByRole("link", { name: /limitations/i });
+    await expect(limLink).toBeVisible();
+    await limLink.click();
+    await expect(
+      page.getByRole("heading", { name: /Limitations & Assumptions/i }),
+    ).toBeVisible();
+    await expect(page.locator("main")).toContainText(
+      "never constitutes proof of the absence of defects",
+    );
   });
 
   test("(b, c) r11 shows NO-GO at run 39, draws replay canvas, scrubs, downloads evidence zip, and re-verifies", async ({
@@ -71,6 +115,10 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(banner).toBeVisible({ timeout: 20_000 });
     await expect(banner).toContainText("Verdict: NO-GO");
     await expect(banner).toContainText("collides");
+
+    // r11 risk formula must show 9.0 (5/1 + 4/1 = 9.0) and never 9.8
+    await expect(page.getByTestId("risk-formula")).toContainText("9.0");
+    expect(await page.locator("body").innerText()).not.toContain("9.8");
 
     // Server compute and browser playback times shown separately
     const statusBanner = page.getByTestId("playback-status");
@@ -218,5 +266,25 @@ test.describe("OTA-Gate Web UI", () => {
       "Cached result (computed earlier)",
     );
     await expect(page.getByTestId("playback-status")).not.toContainText("Server compute");
+  });
+
+  test("(g) axe-core accessibility passes across all four pages", async ({ page }) => {
+    const routes: Array<{ path: string; readyText: RegExp }> = [
+      { path: "/", readyText: /Run Safety Gate/i },
+      { path: "/proof", readyText: /Detection vs Budget|Live Lockstep Strategy Race/i },
+      { path: "/pipeline", readyText: /Continuous Integration Gate Workflow/i },
+      { path: "/status", readyText: /Limitations & Assumptions/i },
+    ];
+    for (const item of routes) {
+      await page.goto(item.path);
+      await expect(page.getByRole("heading", { name: item.readyText }).first()).toBeVisible({
+        timeout: 25_000,
+      });
+      const axeRes = await new AxeBuilder({ page }).analyze();
+      const seriousOrCritical = axeRes.violations.filter(
+        (v) => v.impact === "serious" || v.impact === "critical",
+      );
+      expect(seriousOrCritical, `Axe violations on ${item.path}`).toEqual([]);
+    }
   });
 });
