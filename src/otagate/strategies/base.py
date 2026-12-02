@@ -3,10 +3,6 @@
 from typing import Protocol
 
 import numpy as np
-from scipy.stats import qmc
-from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel as C
-from sklearn.gaussian_process.kernels import Matern, WhiteKernel
 
 from otagate.corpus.corpus import (
     HI,
@@ -271,6 +267,8 @@ class SearchStrategy:
         self.count = 0
 
         # Initial Sobol design (20 points)
+        from scipy.stats import qmc
+
         sobol = qmc.Sobol(d=len(self.rel), scramble=True, seed=int(seed * 31 + mid))
         sob_points = sobol.random(32)[:20]
         for k in range(20):
@@ -319,6 +317,10 @@ class SearchStrategy:
         self.history_F.append(f_val)
 
     def _refill_queue(self) -> None:
+        from sklearn.gaussian_process import GaussianProcessRegressor
+        from sklearn.gaussian_process.kernels import ConstantKernel as C
+        from sklearn.gaussian_process.kernels import Matern, WhiteKernel
+
         U = (np.array(self.history_X) - LO) / (HI - LO)
         y = np.clip(np.array(self.history_F), -20.0, 20.0)
 

@@ -8,11 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import matplotlib
 import numpy as np
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 from otagate.gate.shrink import ShrunkResult
 from otagate.service.schemas import CoverageDict, RunEvent
@@ -78,6 +74,11 @@ def generate_trace_plot_svg(
     title: str = "Counterexample Kinematics",
 ) -> str:
     """Generate inline SVG plot comparing baseline and candidate traces."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     fig, axes = plt.subplots(3, 1, figsize=(9, 8), sharex=True)
 
     tb = trace_base["t"]

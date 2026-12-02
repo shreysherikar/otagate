@@ -43,6 +43,6 @@ export default defineConfig({
     command: `${quotedBin} serve --host 127.0.0.1 --port 8123`,
     url: "http://127.0.0.1:8123/api/health",
     reuseExistingServer: false,
-    timeout: 30_000,
+    timeout: 120_000,
   },
 });

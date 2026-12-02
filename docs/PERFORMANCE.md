@@ -11,67 +11,78 @@ Measured with `scripts/measure_performance.py` without tuning thresholds, budget
 - **Numba:** 0.68.1
 - **Repetitions per benchmark:** `5`
 
-## Benchmark Results
+## Benchmark Results (After Lazy Imports)
 
 | Workload | Goal | Min | Median | Max | Unit | Status |
 |---|---|---|---|---|---|---|
-| r00 gate (cold cache) | < 10 s | 11.02 | 11.66 | 12.33 | s | **MISSED** |
-| r00 gate (warm cache) | < 5 s | 6.65 | 8.14 | 8.52 | s | **MISSED** |
-| r11 gate warm (stops run 39) | < 10 s | 7.19 | 7.62 | 8.50 | s | PASS |
-| r11 gate --full (500 runs) | < 60 s | 8.60 | 9.91 | 12.32 | s | PASS |
-| API first byte (/api/health) | < 200 ms | 3.6 | 12.7 | 27.8 | ms | PASS |
-| UI load (Playwright /) | < 2 s | 0.50 | 1.01 | 10.87 | s | PASS |
+| r00 gate (cold cache) | < 10 s | 5.25 | 6.07 | 12.76 | s | PASS |
+| r00 gate (warm cache) | < 5 s | 2.27 | 2.58 | 2.87 | s | PASS |
+| r11 gate warm (stops run 39) | < 10 s | 3.47 | 3.76 | 4.27 | s | PASS |
+| r11 gate --full (500 runs) | < 60 s | 4.32 | 4.36 | 4.96 | s | PASS |
+| API first byte (/api/health) | < 200 ms | 2.0 | 2.5 | 17.3 | ms | PASS |
+| UI load (Playwright /) | < 2 s | 0.26 | 0.28 | 8.92 | s | PASS |
 
-## Missed Goal Profiles (`cProfile` Top 15 by Cumulative Time)
+All measured medians met their configured performance goals.
 
-### r00 gate (cold cache) (median 11.66 s vs goal < 10 s)
+## Before vs After Benchmark Comparison
 
-```text
-7391793 function calls (7125292 primitive calls) in 9.078 seconds
+Lazy-loading heavy analytical and server dependencies (`scipy`, `sklearn`, `pandas`, `matplotlib`, `fastapi`, `uvicorn`) so CLI subcommands import only what they execute:
 
-   Ordered by: cumulative time
-   List reduced from 3451 to 15 due to restriction <15>
+| Workload | Goal | Before Median (Status) | After Median (Status) | Speedup |
+|---|---|---|---|---|
+| r00 gate (cold cache) | < 10 s | 11.66 s (**MISSED**) | 6.07 s (PASS) | 1.92x |
+| r00 gate (warm cache) | < 5 s | 8.14 s (**MISSED**) | 2.58 s (PASS) | 3.16x |
+| r11 gate warm (stops run 39) | < 10 s | 7.62 s (PASS) | 3.76 s (PASS) | 2.03x |
+| r11 gate --full (500 runs) | < 60 s | 9.91 s (PASS) | 4.36 s (PASS) | 2.27x |
+| API first byte (/api/health) | < 200 ms | 12.7 ms (PASS) | 2.5 ms (PASS) | 5.1x |
+| UI load (Playwright /) | < 2 s | 1.01 s (PASS) | 0.28 s (PASS) | 3.6x |
 
-   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-       43    0.000    0.000    9.086    0.211 engine.py:108(run)
-       43    0.002    0.000    9.086    0.211 engine.py:158(_run_pipeline)
-       60    0.002    0.000    8.286    0.138 build.py:30(run)
-        2    0.000    0.000    8.283    4.142 dispatcher.py:342(_compile_for_args)
-    200/2    0.005    0.000    8.266    4.133 dispatcher.py:873(compile)
- 1580/310    0.007    0.000    7.798    0.025 compiler_lock.py:32(_acquire_compile_lock)
-     42/2    0.000    0.000    7.762    3.881 dispatcher.py:79(compile)
-     42/2    0.000    0.000    7.762    3.881 dispatcher.py:86(_compile_cached)
-     42/2    0.002    0.000    7.762    3.881 dispatcher.py:101(_compile_core)
-     42/2    0.000    0.000    7.761    3.880 compiler.py:713(compile_extra)
-     44/2    0.000    0.000    7.759    3.879 compiler.py:433(compile_extra)
-     44/2    0.000    0.000    7.748    3.874 compiler.py:500(_compile_bytecode)
-     44/2    0.001    0.000    7.748    3.874 compiler.py:456(_compile_core)
-     44/2    0.006    0.000    7.747    3.873 compiler_machinery.py:342(run)
-  1188/54    0.045    0.000    7.744    0.143 compiler_machinery.py:267(_runPass)
-```
+## CLI Startup & `python -X importtime` Profiles (Before vs After)
 
-### r00 gate (warm cache) (median 8.14 s vs goal < 5 s)
+### Top-Level Package Cumulative Time & Wall Summary
 
-```text
-58891 function calls (56937 primitive calls) in 0.662 seconds
+| Command | Before `otagate` Import | After `otagate` Import | After Wall Time | Notes |
+|---|---|---|---|---|
+| `otagate --help` | 5122.1 ms | 4.5 ms | 0.68 s | `otagate.cli` importtime median: 481 ms (Typer only) |
+| `otagate doctor` | 5456.8 ms | 6.1 ms | 2.77 s | Uses `importlib.metadata` for dependency versions |
+| `otagate gate` (`r00`, warm) | 4812.4 ms | 7.2 ms | 2.58 s median (5-run) | Skips `sklearn`, `pandas`, `matplotlib`, `uvicorn` |
 
-   Ordered by: cumulative time
-   List reduced from 426 to 15 due to restriction <15>
+### Top 10 Slowest Top-Level Imports (Before Lazy Loading)
 
-   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-       43    0.000    0.000    0.662    0.015 engine.py:108(run)
-       43    0.002    0.000    0.662    0.015 engine.py:158(_run_pipeline)
-       11    0.000    0.000    0.590    0.054 subprocess.py:513(run)
-       11    0.000    0.000    0.551    0.050 subprocess.py:1177(communicate)
-       11    0.000    0.000    0.547    0.050 subprocess.py:1622(_communicate)
-       22    0.000    0.000    0.546    0.025 threading.py:1097(join)
-       22    0.006    0.000    0.545    0.025 {method 'join' of '_thread._ThreadHandle' objects}
-    22/11    0.000    0.000    0.539    0.049 threading.py:1030(_bootstrap)
-    22/11    0.010    0.000    0.539    0.049 threading.py:1065(_bootstrap_inner)
-    22/11    0.000    0.000    0.534    0.049 {method 'run' of '_contextvars.Context' objects}
-    22/11    0.001    0.000    0.534    0.049 threading.py:1013(run)
-    22/11    0.000    0.000    0.532    0.048 subprocess.py:1613(_readerthread)
-    66/58    0.001    0.000    0.362    0.006 {method 'close' of '_io.TextIOWrapper' objects}
-        6    0.000    0.000    0.342    0.057 engine.py:59(_get_git_content)
-    30/19    0.523    0.017    0.169    0.009 {method 'read' of '_io.TextIOWrapper' objects}
-```
+Measured via `python -X importtime -m otagate.cli ...`:
+
+| Rank | `otagate --help` | `otagate doctor` | `otagate gate` (`r00`, warm) |
+|---|---|---|---|
+| 1 | `scipy` (2428.1 ms) | `scipy` (2644.9 ms) | `scipy` (2832.3 ms) |
+| 2 | `sklearn` (1644.6 ms) | `numba` (1801.4 ms) | `sklearn` (981.2 ms) |
+| 3 | `matplotlib` (1162.6 ms) | `sklearn` (1785.3 ms) | `pandas` (972.6 ms) |
+| 4 | `pandas` (1003.6 ms) | `matplotlib` (1539.9 ms) | `numba` (713.5 ms) |
+| 5 | `typer` (473.7 ms) | `fastapi` (1360.3 ms) | `matplotlib` (416.7 ms) |
+| 6 | `rich` (425.7 ms) | `pandas` (981.0 ms) | `uvicorn` (330.9 ms) |
+| 7 | `markdown_it` (324.8 ms) | `narwhals` (506.3 ms) | `joblib` (231.2 ms) |
+| 8 | `narwhals` (323.3 ms) | `coverage` (323.5 ms) | `numpy` (228.3 ms) |
+| 9 | `uvicorn` (259.3 ms) | `pydantic` (265.2 ms) | `coverage` (222.3 ms) |
+| 10 | `pydantic` (253.7 ms) | `rich` (254.0 ms) | `narwhals` (204.3 ms) |
+
+### Top 10 Slowest Top-Level Imports (After Lazy Loading)
+
+| Rank | `otagate --help` | `otagate doctor` | `otagate gate` (`r00`, warm) |
+|---|---|---|---|
+| 1 | `markdown_it` (216.9 ms) | `numba` (1092.6 ms) | `numba` (1160.2 ms) |
+| 2 | `typer` (192.9 ms) | `numpy` (266.2 ms) | `numpy` (229.5 ms) |
+| 3 | `zipfile` (56.2 ms) | `coverage` (203.0 ms) | `pydantic` (229.3 ms) |
+| 4 | `inspect` (45.6 ms) | `typer` (165.0 ms) | `coverage` (196.4 ms) |
+| 5 | `shutil` (36.9 ms) | `pydantic` (78.6 ms) | `typer` (195.9 ms) |
+| 6 | `traceback` (34.5 ms) | `scipy` (58.5 ms, numba probe) | `pydantic_core` (100.6 ms) |
+| 7 | `site` (30.1 ms) | `yaml` (54.3 ms) | `scipy` (58.3 ms, numba probe) |
+| 8 | `subprocess` (27.8 ms) | `zipfile` (47.6 ms) | `zipfile` (56.4 ms) |
+| 9 | `pathlib` (25.3 ms) | `inspect` (41.9 ms) | `yaml` (52.8 ms) |
+| 10 | `re` (23.9 ms) | `pydantic_core` (41.0 ms) | `inspect` (44.7 ms) |
+
+## Optimization Notes
+
+1. `src/otagate/cli.py` defers importing `uvicorn`, `yaml`, `Corpus`, `ControllerASTMapper`, `Gate`, `experiments.*`, `risk.*`, `service.*`, and `sim.*` inside each subcommand, and uses `importlib.metadata.version` inside `otagate doctor`.
+2. `src/otagate/strategies/base.py` imports `scipy.stats.qmc` inside `SearchStrategy.__init__` and `sklearn.gaussian_process` inside `SearchStrategy._refill_queue`.
+3. `src/otagate/gate/evidence.py` imports `matplotlib` inside `generate_trace_plot_svg()`, so `GO` runs without plots skip plotting overhead.
+4. `src/otagate/gate/__init__.py`, `src/otagate/experiments/__init__.py`, and `src/otagate/strategies/__init__.py` resolve package-level exports lazily via PEP 562 `__getattr__`.
+5. `playwright.config.ts` raises `webServer.timeout` to `120_000` (120 s) to accommodate cold Numba / FastAPI startup during browser test suites.

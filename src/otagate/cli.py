@@ -1,7 +1,11 @@
 """Command-line interface for OTA-Gate."""
 
+from __future__ import annotations
+
 import contextlib
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 import shutil
@@ -10,23 +14,11 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
-import uvicorn
-import yaml
 
-from otagate.corpus.corpus import Corpus, build_corpus
-from otagate.diff.astmap import ControllerASTMapper
-from otagate.diff.gitdiff import changed_files
-from otagate.experiments.analysis import generate_summary_csv
-from otagate.experiments.runner import run_all_experiments
-from otagate.experiments.sensitivity import run_sensitivity_study
-from otagate.experiments.stream import run_stream_simulation
 from otagate.gate.config import GateConfig
-from otagate.gate.engine import Gate
-from otagate.gate.evidence import reproducible_gate_refs
-from otagate.gate.replay import replay
 from otagate.git_refs import (
     RefResolutionError,
     find_stale_release_refs,
@@ -34,21 +26,18 @@ from otagate.git_refs import (
     list_release_refs,
     resolve_git_ref,
 )
-from otagate.risk.graph import ImpactGraph
-from otagate.risk.score import TierConfig, risk
-from otagate.service.schemas import (
-    SIMULATOR_DISCLAIMER,
-    CoverageEvent,
-    DiffEvent,
-    GateStartedEvent,
-    ImpactEvent,
-    RiskEvent,
-    RunEvent,
-    VerdictEvent,
-)
-from otagate.sim.build import build_engine
-from otagate.sim.oracle import OracleConfig
-from otagate.sim.scenario import Scenario
+
+if TYPE_CHECKING:
+    from otagate.corpus.corpus import Corpus
+    from otagate.service.schemas import (
+        CoverageEvent,
+        DiffEvent,
+        GateStartedEvent,
+        ImpactEvent,
+        RiskEvent,
+        RunEvent,
+        VerdictEvent,
+    )
 
 app = typer.Typer(
     name="otagate",
@@ -158,6 +147,8 @@ def _get_git_file(repo_root: Path, rev: str, rel_path: str) -> str:
 
 def _load_configs(repo_root: Path, evidence_dir: Path | None = None) -> GateConfig:
     """Load and validate Gate YAML configuration files, exiting with 3 on config errors."""
+    import yaml
+
     cfg = GateConfig.load_default(repo_root)
     if evidence_dir is not None:
         cfg = GateConfig(
@@ -192,6 +183,8 @@ def _load_verified_corpus(
     base_ctrl_hash: str,
 ) -> Corpus:
     """Load corpus and refuse baseline mismatch even when .json sidecar is absent."""
+    from otagate.corpus.corpus import Corpus
+
     try:
         loaded = Corpus.load(corpus_path, verify_baseline_hash=base_ctrl_hash)
     except ValueError as exc:
@@ -242,6 +235,9 @@ def _format_github_markdown(
     pr_head_sha: str | None = None,
 ) -> str:
     """Format gate summary as GitHub-flavoured markdown suitable for a PR comment."""
+    from otagate.gate.evidence import reproducible_gate_refs
+    from otagate.service.schemas import SIMULATOR_DISCLAIMER
+
     _ = diff_evt
     effective_pr_head = pr_head_sha
     if not effective_pr_head:
@@ -390,6 +386,19 @@ def gate(
     ] = False,
 ) -> None:
     """Run the OTA-Gate verification pipeline between committed BASE and HEAD refs."""
+    from otagate.gate.engine import Gate
+    from otagate.gate.evidence import reproducible_gate_refs
+    from otagate.service.schemas import (
+        SIMULATOR_DISCLAIMER,
+        CoverageEvent,
+        DiffEvent,
+        GateStartedEvent,
+        ImpactEvent,
+        RiskEvent,
+        RunEvent,
+        VerdictEvent,
+    )
+
     if fmt not in ("text", "json", "github"):
         typer.secho(
             f"Configuration error: unsupported format '{fmt}' (expected text, json, or github)",
@@ -612,6 +621,11 @@ def diff(
     ] = None,
 ) -> None:
     """Analyse code diff between BASE and HEAD, map blocks, and calculate risk tier."""
+    from otagate.diff.astmap import ControllerASTMapper
+    from otagate.diff.gitdiff import changed_files
+    from otagate.risk.graph import ImpactGraph
+    from otagate.risk.score import TierConfig, risk
+
     if fmt not in ("text", "json"):
         typer.secho(f"Configuration error: invalid format '{fmt}'", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=3)
@@ -712,6 +726,9 @@ def corpus_build(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Build a baseline regression corpus and write its .npz and metadata .json files."""
+    from otagate.corpus.corpus import build_corpus
+    from otagate.sim.build import build_engine
+
     repo_root = _resolve_repo_root(repo)
     cfg = _load_configs(repo_root)
     base_sha = _check_git_ref(repo_root, base)
@@ -777,6 +794,8 @@ def corpus_verify(
             raise typer.Exit(code=3)
 
     # Spot-check simulation consistency against compiled baseline engine
+    from otagate.sim.build import build_engine
+
     engine_base = build_engine(base_src, cfg.cache_dir)
     n_len = len(loaded)
     check_indices = sorted({0, min(100, n_len - 1), min(3997, n_len - 1), n_len - 1})
@@ -811,6 +830,8 @@ def replay_cmd(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Rebuild baseline/candidate engines from stored SHAs and verify counterexample trace."""
+    from otagate.gate.replay import replay
+
     repo_root = _resolve_repo_root(repo)
     ev_dir = evidence_dir.resolve()
     if not ev_dir.is_dir():
@@ -840,6 +861,9 @@ def experiment_run(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Execute the comparative experimental suite and save results.json."""
+    from otagate.corpus.corpus import Corpus
+    from otagate.experiments.runner import run_all_experiments
+
     _ = all_trials
     repo_root = _resolve_repo_root(repo)
     cfg = _load_configs(repo_root)
@@ -868,6 +892,8 @@ def experiment_analyze(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Aggregate experiment results.json into summary.csv with bootstrap intervals."""
+    from otagate.experiments.analysis import generate_summary_csv
+
     repo_root = _resolve_repo_root(repo)
     in_path = results_path.resolve() if results_path else (repo_root / "results" / "results.json")
     if not in_path.is_file():
@@ -892,6 +918,8 @@ def experiment_stream(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Simulate a 100-release stream comparing tiered vs fixed budgets."""
+    from otagate.experiments.stream import run_stream_simulation
+
     repo_root = _resolve_repo_root(repo)
     in_path = results_path.resolve() if results_path else (repo_root / "results" / "results.json")
     if not in_path.is_file():
@@ -921,6 +949,9 @@ def experiment_sensitivity(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """Run the corpus-size sensitivity study."""
+    from otagate.experiments.sensitivity import run_sensitivity_study
+    from otagate.sim.build import build_engine
+
     repo_root = _resolve_repo_root(repo)
     cfg = _load_configs(repo_root)
     out_path = out.resolve() if out else (repo_root / "results" / "sensitivity.json")
@@ -949,6 +980,11 @@ def releases_list(
     repo: Annotated[Path | None, typer.Option("--repo", help="Git repository root.")] = None,
 ) -> None:
     """List release refs with changed architectural blocks and computed risk score."""
+    from otagate.diff.astmap import ControllerASTMapper
+    from otagate.diff.gitdiff import changed_files
+    from otagate.risk.graph import ImpactGraph
+    from otagate.risk.score import TierConfig, risk
+
     if fmt not in ("text", "json"):
         typer.secho(f"Configuration error: invalid format '{fmt}'", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=3)
@@ -1036,16 +1072,28 @@ def doctor(
     py_ok = py_ver >= (3, 11)
     _report(py_ok, "Python runtime", f"{py_ver.major}.{py_ver.minor}.{py_ver.micro}")
 
-    # 2. Required dependencies
+    # 2. Required dependencies (use distribution metadata to avoid heavy C-extension imports)
     missing_deps: list[str] = []
     versions_found: list[str] = []
-    for mod_name in ("numpy", "numba", "scipy", "sklearn", "pydantic", "yaml", "typer", "fastapi"):
+    dep_dists = (
+        ("numpy", "numpy"),
+        ("numba", "numba"),
+        ("scipy", "scipy"),
+        ("sklearn", "scikit-learn"),
+        ("pydantic", "pydantic"),
+        ("yaml", "PyYAML"),
+        ("typer", "typer"),
+        ("fastapi", "fastapi"),
+    )
+    for mod_name, dist_name in dep_dists:
         try:
-            mod = __import__(mod_name)
-            v = getattr(mod, "__version__", "ok")
+            v = importlib.metadata.version(dist_name)
             versions_found.append(f"{mod_name}={v}")
-        except ImportError:
-            missing_deps.append(mod_name)
+        except importlib.metadata.PackageNotFoundError:
+            if importlib.util.find_spec(mod_name) is not None:
+                versions_found.append(f"{mod_name}=ok")
+            else:
+                missing_deps.append(mod_name)
     _report(
         len(missing_deps) == 0,
         "Dependencies",
@@ -1120,6 +1168,16 @@ def doctor(
         )
 
     # 4. Config YAML files
+    import yaml
+
+    from otagate.corpus.corpus import Corpus
+    from otagate.diff.astmap import ControllerASTMapper
+    from otagate.risk.graph import ImpactGraph
+    from otagate.risk.score import TierConfig
+    from otagate.sim.build import build_engine
+    from otagate.sim.oracle import OracleConfig
+    from otagate.sim.scenario import Scenario
+
     cfg = GateConfig.load_default(repo_root)
     cfg_ok = True
     cfg_detail = ""
@@ -1232,6 +1290,8 @@ def serve(
     corpus: Annotated[Path | None, typer.Option("--corpus", help="Corpus .npz path.")] = None,
 ) -> None:
     """Start the OTA-Gate FastAPI REST/SSE server (uses committed local refs only)."""
+    import uvicorn
+
     from otagate.service.api import create_app
 
     repo_root = _resolve_repo_root(repo)
