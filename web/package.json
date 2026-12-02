@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "gen:types": "openapi-typescript http://127.0.0.1:8000/openapi.json -o src/api/openapi.ts",
-    "test:e2e": "node run-e2e.mjs"
+    "test:e2e": "node run-e2e.mjs",
+    "screenshots": "node -e \"process.env.UPDATE_SCREENSHOTS='1'; import('./run-e2e.mjs');\""
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.1",

@@ -167,13 +167,15 @@ test.describe("OTA-Gate Proof View", () => {
       timeout: 25_000,
     });
 
-    // Save desktop Proof screenshot and confirm zero serious/critical axe-core violations
+    // Confirm zero serious/critical axe-core violations (capture screenshot only when UPDATE_SCREENSHOTS=1)
     await page.setViewportSize({ width: 1280, height: 720 });
-    fs.mkdirSync(path.resolve("docs/assets/screens"), { recursive: true });
-    await page.screenshot({
-      path: path.resolve("docs/assets/screens/proof-1280x720.png"),
-      fullPage: true,
-    });
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      fs.mkdirSync(path.resolve("docs/assets/screens"), { recursive: true });
+      await page.screenshot({
+        path: path.resolve("docs/assets/screens/proof-1280x720.png"),
+        fullPage: true,
+      });
+    }
 
     const axeResults = await new AxeBuilder({ page }).analyze();
     const seriousOrCritical = axeResults.violations.filter(

@@ -160,12 +160,17 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(page.getByTestId("verdict-banner")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("replay-canvas")).toBeVisible();
 
+    const updateScreens = process.env.UPDATE_SCREENSHOTS === "1";
     const screensDir = path.resolve("docs/assets/screens");
-    fs.mkdirSync(screensDir, { recursive: true });
+    if (updateScreens) {
+      fs.mkdirSync(screensDir, { recursive: true });
+    }
 
-    // Light theme 1280x720 screenshot
+    // Light theme 1280x720 screenshot (only written when UPDATE_SCREENSHOTS=1)
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.screenshot({ path: path.join(screensDir, "gate-1280x720.png"), fullPage: true });
+    if (updateScreens) {
+      await page.screenshot({ path: path.join(screensDir, "gate-1280x720.png"), fullPage: true });
+    }
 
     // Switch to dark theme and run axe-core audit
     const themeBtn = page.getByTestId("theme-toggle");
@@ -176,7 +181,6 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.screenshot({ path: path.join(screensDir, "gate-dark-1920x1080.png"), fullPage: true });
 
     const axeResults = await new AxeBuilder({ page }).analyze();
     const seriousOrCritical = axeResults.violations.filter(

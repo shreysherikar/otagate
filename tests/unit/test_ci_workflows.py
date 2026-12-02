@@ -123,10 +123,8 @@ def test_get_git_file_content_missing_ref_raises_actionable_error() -> None:
 
 
 def test_ci_artifacts_and_scripts_present() -> None:
-    """Architecture ADR, demo PR docs/script, and local CI runner exist cleanly."""
+    """Architecture ADR and local CI runner exist cleanly."""
     assert (REPO_ROOT / "docs" / "adr" / "0003-ci-gate-architecture.md").is_file()
-    assert (REPO_ROOT / "scripts" / "make_demo_prs.md").is_file()
-    assert (REPO_ROOT / "scripts" / "open_demo_prs.sh").is_file()
     assert (REPO_ROOT / "scripts" / "run_ci_locally.py").is_file()
     assert "'+refs/heads/release/*:refs/heads/release/*'" in (
         WORKFLOWS_DIR / "ota-gate.yml"

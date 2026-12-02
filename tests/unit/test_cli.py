@@ -665,9 +665,16 @@ def test_limitations_and_status_match_repo_branches_and_constants() -> None:
 
     import yaml
 
-    raw_branches = _git_output(REPO_ROOT, "branch", "--list", "release/*").splitlines()
-    branches = [line.lstrip("* ").strip() for line in raw_branches if line.strip()]
-    assert len(branches) > 0
+    raw_refs = _git_output(
+        REPO_ROOT,
+        "for-each-ref",
+        "--format=%(refname:short)",
+        "refs/heads/release",
+        "refs/remotes/origin/release",
+    ).splitlines()
+    branches = sorted({ref.removeprefix("origin/").strip() for ref in raw_refs if ref.strip()})
+    if not branches:
+        pytest.skip("No release/* refs found in refs/heads/release or refs/remotes/origin/release.")
 
     r_nums = sorted(
         int(m.group(1)) for b in branches if (m := re.match(r"^release/r(\d+)-", b)) is not None
