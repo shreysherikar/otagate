@@ -657,3 +657,56 @@ def test_resolve_target_base_sha_handles_local_and_pr_merge_checkout(
     assert by_type["risk"]["tier"] == 2
     assert by_type["risk"]["score"] == 9.0
     assert by_type["verdict"]["verdict"] == "NO-GO"
+
+
+def test_limitations_and_status_match_repo_branches_and_constants() -> None:
+    """LIMITATIONS.md and docs/STATUS.yaml match actual git release/* branches and sim constants."""
+    import re
+
+    import yaml
+
+    raw_branches = _git_output(REPO_ROOT, "branch", "--list", "release/*").splitlines()
+    branches = [line.lstrip("* ").strip() for line in raw_branches if line.strip()]
+    assert len(branches) > 0
+
+    r_nums = sorted(
+        int(m.group(1)) for b in branches if (m := re.match(r"^release/r(\d+)-", b)) is not None
+    )
+    auto_nums = sorted(
+        int(m.group(1)) for b in branches if (m := re.match(r"^release/auto-(\d+)$", b)) is not None
+    )
+    assert len(branches) == len(r_nums) + len(auto_nums)
+
+    min_r_label = f"release/r{r_nums[0]:02d}"
+    first_fault_r_label = f"release/r{r_nums[1]:02d}"
+    max_r_label = f"release/r{r_nums[-1]:02d}"
+    min_auto_label = f"release/auto-{auto_nums[0]}"
+    max_auto_label = f"release/auto-{auto_nums[-1]}"
+    fault_total = (len(r_nums) - 1) + len(auto_nums)
+
+    limitations = (REPO_ROOT / "LIMITATIONS.md").read_text(encoding="utf-8")
+    status_text = (REPO_ROOT / "docs" / "STATUS.yaml").read_text(encoding="utf-8")
+    status_doc = yaml.safe_load(status_text)
+
+    assert f"{len(branches)} simulated `release/*` branches" in limitations
+    assert min_r_label in limitations
+    assert first_fault_r_label in limitations
+    assert max_r_label in limitations
+    assert min_auto_label in limitations
+    assert max_auto_label in limitations
+    assert f"{fault_total} fault-injected releases" in limitations
+    assert f"release/r{fault_total}" not in limitations
+
+    assert "dt = 0.02 s" in limitations and "50 Hz" in limitations and "25 Hz" in limitations
+    assert "DELAY_STEPS = 7" in limitations and "JERK = 40.0" in limitations
+    assert "150`-run budget" in limitations
+    assert "exits with code `3`" in limitations
+
+    implemented_blob = "\n".join(status_doc["implemented"])
+    assert (
+        "dt = 0.02 s" in implemented_blob
+        and "50 Hz" in implemented_blob
+        and "25 Hz" in implemented_blob
+    )
+    assert f"{fault_total} fault releases" in implemented_blob
+    assert "exits 3 on mismatch" in implemented_blob

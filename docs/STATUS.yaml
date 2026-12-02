@@ -1,13 +1,13 @@
 implemented:
-  - Longitudinal kinematic AEB plant and sensor noise simulator (25 Hz updates, actuator delay and jerk limit)
-  - Git ref diff extraction and Python AST block mapping with fail-safe escalation for unmapped safety edits
-  - Declarative YAML safety impact graph and criticality-weighted risk tier budgeting
-  - 6,000-scenario baseline corpus with near-miss replay, false-activation probe, and reach-filtered sampling
+  - Longitudinal kinematic AEB plant (dt = 0.02 s, 50 Hz over 600 steps) and 25 Hz radar sensor updates (DELAY_STEPS = 7, JERK = 40.0 m/s^3)
+  - Git ref diff extraction and Python AST block mapping with fail-safe Tier 2 escalation for unmapped safety edits
+  - Declarative YAML safety impact graph and criticality-weighted risk tier budgeting (Tier 0 = 20, Tier 1 = 100, Tier 2 = 500 runs)
+  - 6,000-scenario baseline corpus with baseline-controller hash guard (CLI exits 3 on mismatch), near-miss replay, false-activation probes, and reach-filtered sampling
   - Differential safety oracle evaluating REQ-AEB-01 (collision mitigation) and REQ-AEB-02 (no false activation)
   - Self-contained HTML evidence pack, heuristic counterexample shrinker, and offline SHA-based replay verification
   - Typer CLI, FastAPI REST/SSE service, and offline React single-page interface
-  - Live lockstep strategy race, 40-seed detection distribution, and saved benchmark/control visualizations
-  - GitHub Actions PR gate workflow and multi-version experiment reproduction CI workflows
+  - Live lockstep strategy race, 40-seed detection distribution, and saved benchmark/control visualizations (38 fault releases and 1 refactor control)
+  - GitHub Actions PR gate workflow and multi-version experiment reproduction CI workflows (Python 3.14 and 3.12)
 
 planned:
   - CARLA simulator adapter backend (not built; kinematic model only)
