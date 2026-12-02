@@ -69,10 +69,15 @@ export function EvidencePanel({
     seed ?? (typeof meta?.provenance?.seed === "number" ? meta.provenance.seed : 1)
   }`;
 
-  const serverCmds =
+  const serverCmds = (
     verdict === "GO"
       ? (meta?.reproduce_commands ?? []).filter((cmd) => cmd.startsWith("otagate gate "))
-      : (meta?.reproduce_commands ?? []);
+      : (meta?.reproduce_commands ?? [])
+  ).map((cmd) =>
+    cmd.startsWith("otagate replay ")
+      ? cmd.replace(/^otagate replay \S+/, `otagate replay evidence/${effectiveId}`)
+      : cmd,
+  );
 
   const reproText =
     serverCmds.length > 0

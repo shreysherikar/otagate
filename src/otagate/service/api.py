@@ -852,8 +852,15 @@ def create_app(
         repro_md = ""
         repro_cmds: list[str] = []
         repro_file = ev_dir / "REPRODUCE.md"
+        rel_pack = f"evidence/{ev_dir.name}"
         if repro_file.is_file():
-            repro_md = repro_file.read_text(encoding="utf-8")
+            raw_md = repro_file.read_text(encoding="utf-8")
+            repro_md = re.sub(r"otagate replay \S+", f"otagate replay {rel_pack}", raw_md)
+            repro_md = re.sub(
+                r"replay\(['\"][^'\"]+['\"]",
+                f"replay('{rel_pack}'",
+                repro_md,
+            )
             for line in repro_md.splitlines():
                 stripped = line.strip()
                 if stripped.startswith(("otagate replay ", "otagate gate ")):

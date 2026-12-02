@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
-from otagate.gate.config import GateConfig
 from otagate.git_refs import (
     RefResolutionError,
     find_stale_release_refs,
@@ -29,6 +28,7 @@ from otagate.git_refs import (
 
 if TYPE_CHECKING:
     from otagate.corpus.corpus import Corpus
+    from otagate.gate.config import GateConfig
     from otagate.service.schemas import (
         CoverageEvent,
         DiffEvent,
@@ -148,6 +148,8 @@ def _get_git_file(repo_root: Path, rev: str, rel_path: str) -> str:
 def _load_configs(repo_root: Path, evidence_dir: Path | None = None) -> GateConfig:
     """Load and validate Gate YAML configuration files, exiting with 3 on config errors."""
     import yaml
+
+    from otagate.gate.config import GateConfig
 
     cfg = GateConfig.load_default(repo_root)
     if evidence_dir is not None:
@@ -1172,6 +1174,7 @@ def doctor(
 
     from otagate.corpus.corpus import Corpus
     from otagate.diff.astmap import ControllerASTMapper
+    from otagate.gate.config import GateConfig
     from otagate.risk.graph import ImpactGraph
     from otagate.risk.score import TierConfig
     from otagate.sim.build import build_engine

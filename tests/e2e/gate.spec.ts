@@ -85,6 +85,16 @@ test.describe("OTA-Gate Web UI", () => {
       ).toBe(true);
     }
 
+    // Ensure zero workstation-local absolute paths leak into rendered UI text
+    expect(bodyText).not.toMatch(/[A-Za-z]:[/\\]Users[/\\]|\/Users\/|\/home\//);
+
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      const fallbackDir = path.resolve("docs/assets/fallback");
+      fs.mkdirSync(fallbackDir, { recursive: true });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.screenshot({ path: path.join(fallbackDir, "r00-go.png"), fullPage: true });
+    }
+
     // Link in GO banner navigates to the Limitations & Assumptions panel
     const limLink = banner.getByRole("link", { name: /limitations/i });
     await expect(limLink).toBeVisible();
@@ -180,6 +190,22 @@ test.describe("OTA-Gate Web UI", () => {
     await expect(page.getByTestId("verify-status")).toContainText("REPRODUCED", {
       timeout: 20_000,
     });
+
+    // Ensure relative evidence/... command with zero workstation-local paths in rendered DOM
+    const r11ReproText = await page.getByLabel("Local reproduce commands").innerText();
+    expect(r11ReproText).toContain("otagate replay evidence/");
+    const r11BodyText = await page.locator("body").innerText();
+    expect(r11BodyText).not.toMatch(/[A-Za-z]:[/\\]Users[/\\]|\/Users\/|\/home\//);
+
+    if (process.env.UPDATE_SCREENSHOTS === "1") {
+      const fallbackDir = path.resolve("docs/assets/fallback");
+      fs.mkdirSync(fallbackDir, { recursive: true });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(fallbackDir, "r11-nogo.png"), fullPage: true });
+      await page.getByTestId("replay-canvas").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(fallbackDir, "r11-replay.png"), fullPage: false });
+    }
   });
 
   test("(d) reduced-motion mode renders final states immediately", async ({ page }) => {

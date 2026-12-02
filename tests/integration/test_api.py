@@ -340,7 +340,7 @@ def test_api_aborted_sse_client_does_not_kill_run(client: TestClient) -> None:
     assert "otagate replay" not in go_meta["reproduce_md"]
 
 
-def test_api_evidence_files_and_shrunk_endpoints(client: TestClient) -> None:
+def test_api_evidence_files_and_shrunk_endpoints(client: TestClient, tmp_path: Path) -> None:
     """Validate /files and /shrunk for valid evidence packs, 404 unknown id, and 400 malformed id."""
     # Malformed ids rejected with 400
     for bad_id in ("bad..id", "bad$id", "bad id"):
@@ -376,7 +376,13 @@ def test_api_evidence_files_and_shrunk_endpoints(client: TestClient) -> None:
     assert "verdict.json" in file_paths
     assert file_paths["verdict.json"] > 0
     assert "counterexamples/1/shrunk.json" in file_paths
-    assert any(cmd.startswith("otagate replay ") for cmd in files_data["reproduce_commands"])
+    assert files_data["reproduce_commands"] == [
+        f"otagate replay evidence/{files_data['evidence_id']} --counterexample 1"
+    ]
+    assert str(tmp_path) not in files_data["reproduce_md"]
+    assert "C:/" not in files_data["reproduce_md"]
+    assert "/Users/" not in files_data["reproduce_md"]
+    assert "/home/" not in files_data["reproduce_md"]
 
     shrunk_resp = client.get(f"/api/evidence/{run_id}/shrunk?n=1")
     assert shrunk_resp.status_code == 200

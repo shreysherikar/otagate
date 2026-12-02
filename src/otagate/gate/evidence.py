@@ -299,7 +299,7 @@ def write_evidence_pack(
                 [
                     f"### Replay Counterexample #{idx}",
                     "```bash",
-                    f"otagate replay {evidence_dir.as_posix()} --counterexample {idx}",
+                    f"otagate replay evidence/{evidence_dir.name} --counterexample {idx}",
                     "```",
                 ]
             )
@@ -309,7 +309,7 @@ def write_evidence_pack(
                 "## Programmatic Replay Verification",
                 "```python",
                 "from otagate.gate.replay import replay",
-                f"res = replay('{evidence_dir.as_posix()}', counterexample_index=1)",
+                f"res = replay('evidence/{evidence_dir.name}', counterexample_index=1)",
                 "assert res.success",
                 "print(res.status)  # REPRODUCED",
                 "```",
