@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from otagate.cli import app
@@ -1192,10 +1193,14 @@ def test_cli_gate_refuses_dirty_working_tree_without_allow_dirty(tmp_path: Path)
     # Help text for gate and serve documents --allow-dirty and committed-ref-only API
     gate_help = runner.invoke(app, ["gate", "--help"])
     serve_help = runner.invoke(app, ["serve", "--help"])
-    assert gate_help.exit_code == 0 and "--allow-dirty" in gate_help.output
-    assert "committed local refs only" in gate_help.output.lower()
-    assert serve_help.exit_code == 0 and "committed local refs only" in serve_help.output.lower()
-    assert "--open" in serve_help.output
+    gate_help_text = unstyle(gate_help.output)
+    serve_help_text = unstyle(serve_help.output)
+    assert gate_help.exit_code == 0
+    assert "--allow-dirty" in gate_help_text
+    assert "committed local refs only" in gate_help_text.lower()
+    assert serve_help.exit_code == 0
+    assert "committed local refs only" in serve_help_text.lower()
+    assert "--open" in serve_help_text
 
 
 def _init_minimal_repo(repo_dir: Path) -> tuple[str, str]:
