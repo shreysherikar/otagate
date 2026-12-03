@@ -99,7 +99,7 @@ def test_tests_workflow_schema_and_suites() -> None:
     for required in (
         "ruff check",
         "ruff format --check",
-        "mypy src tests",
+        "mypy src tests scripts",
         "pytest -q tests/integration/test_experiment_repro.py",
         "npm run build",
         "npm run test:e2e",

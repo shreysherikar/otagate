@@ -177,7 +177,7 @@ def validate_workflows() -> None:
         "-c constraints.txt",
         "ruff check",
         "ruff format --check",
-        "mypy src tests",
+        "mypy src tests scripts",
         "pytest -q tests/integration/test_experiment_repro.py",
         "npm run build",
         "npm run test:e2e",
@@ -437,8 +437,34 @@ def run_workflow_jobs(merges: dict[str, tuple[str, str, str]]) -> None:
                     )
 
 
+def run_static_checks() -> None:
+    """Run Ruff and cross-platform mypy checks across src, tests, and scripts."""
+    ruff_bin = _resolve_executable("ruff")
+    mypy_bin = _resolve_executable("mypy")
+    for label, cmd in (
+        ("ruff check src tests scripts", [ruff_bin, "check", "src", "tests", "scripts"]),
+        (
+            "ruff format --check src tests scripts",
+            [ruff_bin, "format", "--check", "src", "tests", "scripts"],
+        ),
+        (
+            "mypy --platform linux src tests scripts",
+            [mypy_bin, "--platform", "linux", "src", "tests", "scripts"],
+        ),
+        (
+            "mypy --platform win32 src tests scripts",
+            [mypy_bin, "--platform", "win32", "src", "tests", "scripts"],
+        ),
+    ):
+        proc = _run(cmd, check=False)
+        if proc.returncode != 0:
+            raise AssertionError(f"{label} failed:\n{proc.stdout}\n{proc.stderr}")
+        print(f"[ok] {label} passed")
+
+
 def main() -> int:
     validate_workflows()
+    run_static_checks()
     merges = create_temp_merge_commits(
         [
             "release/r00-refactor",

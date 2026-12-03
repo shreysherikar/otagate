@@ -59,7 +59,7 @@ class BenchmarkRow:
 
 
 def _cpu_description() -> str:
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             import winreg
 
@@ -76,7 +76,7 @@ def _cpu_description() -> str:
 
 
 def _ram_gib() -> str:
-    if os.name == "nt":
+    if sys.platform == "win32":
 
         class _MemoryStatusEx(ctypes.Structure):
             _fields_ = [
@@ -100,6 +100,14 @@ def _ram_gib() -> str:
             if line.startswith("MemTotal:"):
                 kb = int(line.split()[1])
                 return f"{kb / (1024**2):.1f} GiB"
+    elif sys.platform != "win32" and hasattr(os, "sysconf"):
+        try:
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            phys_pages = os.sysconf("SC_PHYS_PAGES")
+            if page_size > 0 and phys_pages > 0:
+                return f"{(page_size * phys_pages) / (1024**3):.1f} GiB"
+        except (OSError, ValueError):
+            pass
     return "unknown"
 
 

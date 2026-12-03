@@ -218,6 +218,7 @@ otagate/
 ruff check src tests scripts
 ruff format --check src tests scripts
 mypy src tests scripts
+mypy --platform linux src tests scripts
 pytest -q
 cd web && npm run build && npm run test:e2e
 ```
